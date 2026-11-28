@@ -3297,19 +3297,81 @@ def _coerce_action_fields(action: dict) -> None:
         raise Refusal("'ok' must be true or false.", status_code=422)
 
 
-def check_directive_scope(changes: dict) -> None:
+def check_directive_scope(session: Session, cited: Message, changes: dict) -> None:
+    """What the chairman's cited line lets the CEO file.
+
+    His reporting cadence the CEO files from any line of his, as before. Any
+    other rule it files only on his ORDER, and only at a number he can see he
+    chose. The way a project votes itself more room is by stretching "spend
+    whatever you need" into a cap of its own choosing. "Raise it to 12", or
+    "oh, so change that" in reply to the CEO saying "I'd suggest 12", is not
+    that. It is the chairman changing a setting through the one he talks to,
+    and refusing it is how a CEO came to say "I can't change that" to the man
+    who had just told it to (28 November 2026). Every filing is said back to him
+    with the old value beside the new one, so a misreading is one line from
+    being undone.
+    """
     if not changes:
         raise Refusal("A directive has to change something.")
-    outside = sorted(set(changes) - DIRECTIVE_FIELDS)
-    if outside:
+    rest = sorted(set(changes) - DIRECTIVE_FIELDS)
+    if not rest:
+        return
+    dial = [name for name in rest if name.endswith("_authority")]
+    if dial:
         raise Refusal(
-            f"You may not set {', '.join(outside)} from a directive. An agent filing its own "
-            f"constitution is how a project votes itself a bigger budget; the only rules you "
-            f"may file are the ones that limit what you ask of the chairman "
-            f"({', '.join(sorted(DIRECTIVE_FIELDS))}). Everything else is his amendment to "
-            "make, and yours to recommend.",
-            status_code=403,
-        )
+            f"You may not set {', '.join(dial)} from a directive: autonomy is granted on "
+            "his dial, never filed by the one it is granted to. Ask him to turn it.",
+            status_code=403)
+    from yaaf.server import intent
+
+    reading = intent.read(session, cited)
+    if reading.label not in intent.ACTS or reading.confidence < intent.ACT_AT:
+        raise Refusal(
+            f"His line reads as {reading.label}, not an order, so you may not set "
+            f"{', '.join(rest)} from it. Recommend the change with the number you would "
+            "pick; when he says to do it, file it citing that message.",
+            status_code=403)
+    said = cited.body + "\n" + (intent._ceo_before(session, cited) or "")
+    unsaid = [name for name in rest if not _value_said(changes[name], said)]
+    if unsaid:
+        raise Refusal(
+            f"You may not set {', '.join(unsaid)} from a directive at a value nobody "
+            "said. Neither his message nor your message he answered names "
+            + ", ".join(f"{changes[n]}" for n in unsaid)
+            + ". Tell him the value you would set and file it when he agrees to it.",
+            status_code=403)
+
+
+def _value_said(value, text: str) -> bool:
+    """Whether a value the CEO would file is one written in `text`. A switch
+    (on/off) is the order itself; a number or a word has to be there."""
+    if isinstance(value, bool) or value is None:
+        return True
+    if isinstance(value, int | float):
+        return _number_said(value, text)
+    return str(value).strip().lower() in text.lower()
+
+
+_NUMBER = re.compile(r"(\d[\d,]*(?:\.\d+)?)\s*(%|k\b|m\b|million\b|billion\b|bn\b|b\b)?",
+                     re.IGNORECASE)
+_SCALE = {"k": 1e3, "m": 1e6, "million": 1e6, "b": 1e9, "bn": 1e9, "billion": 1e9}
+
+
+def _number_said(value: float, text: str) -> bool:
+    """Whether `value` is a number written in `text`: "12", "10,000", "$10k",
+    "1.5M", or "80%" for 0.8."""
+    for digits, unit in _NUMBER.findall(text):
+        try:
+            number = float(digits.replace(",", ""))
+        except ValueError:
+            continue
+        unit = (unit or "").lower()
+        candidates = [number * _SCALE.get(unit, 1.0)]
+        if unit == "%":
+            candidates = [number / 100, number]
+        if any(abs(c - float(value)) <= 1e-9 * max(1.0, abs(c)) for c in candidates):
+            return True
+    return False
 
 
 def check_directive_citation(
@@ -3373,6 +3435,7 @@ def confirm_directive(
     cited: Message,
     changes: dict | None = None,
     action_detail: str | None = None,
+    was: dict | None = None,
 ) -> None:
     """Say it back to him. The platform can verify that he spoke and when, but
     never what he meant — so the safeguard against a misread directive is that
@@ -3383,12 +3446,16 @@ def confirm_directive(
                 f"these is reversible.")
         title = "Plan changed on your order"
     else:
-        readable = ", ".join(f"{key.removeprefix('chairman_report_')} = {value}"
-                             for key, value in sorted((changes or {}).items()))
+        was = was or {}
+        readable = ", ".join(
+            f"{key.removeprefix('chairman_report_')} = {value}"
+            + (f" (was {was[key]})" if key in was and was[key] != value else "")
+            for key, value in sorted((changes or {}).items()))
         body = (f"Recorded as policy, effective now: **{readable}**. I took this from your "
                 f"message above and the platform enforces it from here — it is no longer "
                 f"something I have to remember between runs. Say so if I read you wrong.")
-        title = "Reporting cadence changed"
+        title = ("Reporting cadence changed" if set(changes or {}) <= DIRECTIVE_FIELDS
+                 else "Settings changed on your order")
     session.add(
         Message(
             id=ids.new_id(ids.MESSAGE),

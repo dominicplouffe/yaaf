@@ -131,7 +131,11 @@ def constitution_prose(cons: ConstitutionDoc, project: Project) -> str:
         "- When the chairman gives you a plan order in the boardroom — cut this, reopen "
         "that, move a stage, change an estimate — EXECUTE it with directive_file citing "
         "his message, rather than asking him to press the button himself. His word is the "
-        "authority; the citation proves it; the echo lets him correct you."
+        "authority; the citation proves it; the echo lets him correct you.\n"
+        "- The same when he orders a SETTING changed — wakes per agent, runs per hour, a "
+        "budget, any rule: file it with directive_file `changes`, at the number he wrote "
+        "or the one you proposed and he agreed to. Never answer an order to change a "
+        "setting with \"only you can change that\"."
     )
 
 

@@ -1078,14 +1078,20 @@ TEMPO_PRESETS: dict[str, dict[str, Any]] = {
     # set past anything a real board reaches, so the job budget — which this
     # card is refused without (`_sprint_has_a_pot`) — is the limit that binds.
     # What is NOT lifted is every brake that stops waste rather than work:
-    # wakes per agent (a looping seat), the pair breaker (two seats talking),
+    # the pair breaker (two seats talking),
     # and concurrency, which protects the provider rate limit every project on
     # the box shares — raised to 6, and still under the install's own
     # per-provider ceiling. Buying parallelism is what a budget can do; a
     # chain of dependent steps is as long as it is.
+    #
+    # Wakes per agent was held at 6 as a loop brake, and on 28 November 2026 it
+    # was the one ceiling a Sprint hit: three of five seats spent their six
+    # wakes inside the hour, with 37M of a 1,000M-token pot used. A seat that
+    # hands work on wakes every few minutes; 30 is one every two minutes, which
+    # a looping seat still hits, and the job budget is the wall behind it.
     "sprint": {
         "runs_per_project_per_day": 2000, "runs_per_project_per_hour": 120,
-        "wakes_per_agent_per_hour": 6,
+        "wakes_per_agent_per_hour": 30,
         "inbox_runs_per_project_per_day": 400,
         "inbox_runs_per_project_per_hour": 60,
         "max_concurrent_runs": 6, "reserved_governance_runs": 5,

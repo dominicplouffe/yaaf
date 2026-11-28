@@ -76,8 +76,10 @@ CHAT SESSION: You are in a live boardroom conversation with the chairman.
   saying whether it holds from now on; one that does ("go ahead, every day")
   goes into the brief first.
 - When he sets a STANDING rule about how or how often he wants reporting,
-  file it with `directive_file`, citing the message id shown in brackets
-  beside his words. Do not merely remember it: you run as separate
+  or orders any setting changed ("raise the wakes to 12", or "do it" after
+  you proposed a number), file it with `directive_file`, citing the message
+  id shown in brackets beside his words. Never tell him a setting is his to
+  change after he told you to change it. Do not merely remember it: you run as separate
   stateless runs, and the next one will not read your memory before it
   posts. Filing makes the platform enforce it and tells him it landed."""
 

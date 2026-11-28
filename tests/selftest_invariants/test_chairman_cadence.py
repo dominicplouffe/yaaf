@@ -314,10 +314,10 @@ def test_a_directive_is_said_back_to_him_in_his_own_channel(client):
         assert confirmation.thread_id == said  # threaded to the words it came from
 
 
-def test_a_directive_may_not_touch_anything_but_his_own_cadence(client):
+def test_a_directive_may_not_set_a_number_he_never_said(client):
     """An agent filing its own constitution is how a project votes itself a
-    bigger budget. The only rules the CEO may file are the ones that limit what
-    it asks of the chairman."""
+    bigger budget: "spend whatever you need" stretched into a cap of its own
+    choosing. Beyond his cadence, the CEO files only his order, at his number."""
     project = _with_cadence(client, constitution={})
     said = _chairman_says(client, project, "spend whatever you need")
     for grab in ({"monthly_usd_cap": 10_000.0},
@@ -326,6 +326,35 @@ def test_a_directive_may_not_touch_anything_but_his_own_cadence(client):
         refused = _file_directive(client, project, said, grab)
         assert refused.status_code == 403, refused.text
         assert "may not set" in refused.text
+    asked = _chairman_says(client, project, "should the queue ceiling be 99?")
+    refused = _file_directive(client, project, asked, {"queue_ceiling": 99})
+    assert refused.status_code == 403 and "not an order" in refused.text
+
+
+def test_a_setting_he_orders_is_filed_at_his_number(client):
+    """28 November 2026: the CEO said "I'd suggest 12 wakes per analyst per hour,
+    up from 6", the chairman said "oh, so change that", and the CEO answered
+    that only he could. His order and his number are both on the record, so the
+    CEO files it, and he sees the old value beside the new one."""
+    from yaaf.core.constitution import effective
+
+    project = _with_cadence(client, constitution={})
+    _post(client, project, "The real limit is wakes. I'd suggest 12 wakes per analyst "
+                           "per hour, up from 6.")
+    said = _chairman_says(client, project, "oh, so change that")
+    filed = _file_directive(client, project, said, {"wakes_per_agent_per_hour": 12},
+                            reason="He told me to raise the wake limit I proposed.")
+    assert filed.status_code == 200, filed.text
+    with db_session() as session:
+        assert effective(session, project["id"]).wakes_per_agent_per_hour == 12
+        echo = session.query(Message).filter(Message.thread_id == said).one()
+        assert "wakes_per_agent_per_hour = 12 (was 6)" in echo.body
+
+    direct = _chairman_says(client, project, "raise the monthly cap to $2,500 and hourly runs to 40")
+    filed = _file_directive(client, project, direct,
+                            {"monthly_usd_cap": 2500.0, "runs_per_project_per_hour": 40},
+                            reason="He set both numbers himself.")
+    assert filed.status_code == 200, filed.text
 
 
 def test_a_directive_must_cite_the_chairman_himself_in_the_boardroom(client):

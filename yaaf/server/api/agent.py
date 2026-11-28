@@ -1451,8 +1451,10 @@ def file_directive(
                       "`action` (a plan order).", status_code=422)
     if body.action is not None:
         return _file_scope_directive(body, ctx, session)
-    policy.check_directive_scope(body.changes)
     cited = policy.check_directive_citation(session, ctx.project, body.from_message_id)
+    policy.check_directive_scope(session, cited, body.changes)
+    before = effective(session, ctx.project.id).model_dump()
+    was = {key: before[key] for key in body.changes if key in before}
     try:
         amendments = propose_amendment(
             session, ctx.project.id, cited.sender_user_id,
@@ -1465,7 +1467,8 @@ def file_directive(
     if not amendments:
         raise Refusal("That directive changes nothing — the rule already reads that way.")
     _audit_directive(session, ctx, cited, body.changes)
-    policy.confirm_directive(session, ctx.project, ctx.agent, cited, body.changes)
+    policy.confirm_directive(session, ctx.project, ctx.agent, cited, body.changes,
+                             was=was)
     return {
         "amendments": [{"id": a.id, "effective_at": a.effective_at.isoformat()}
                        for a in amendments],
