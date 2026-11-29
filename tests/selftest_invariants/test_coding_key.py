@@ -364,3 +364,19 @@ def test_a_review_codes_only_when_the_chairman_says_so(world):
     assert client.get(f"/admin/projects/{pid}/export", headers=ADMIN).json()[
         "project"]["coding_reviews"] is True
 
+
+
+def test_a_model_client_turns_reviews_onto_the_coding_key_through_the_same_door(world):
+    from tests.selftest_invariants.test_mcp_confirm import call
+    from tests.selftest_invariants.test_mcp_secrets import configurer
+
+    client, project = world["client"], world["project"]
+    token = configurer(client)["token"]
+    arguments = {"project": "mill", "verb": "set_coding_reviews", "on": True}
+    failed, preview = call(client, token, "project_configure", arguments)
+    assert failed is False and preview["confirm_required"] is True, preview
+    failed, done = call(client, token, "project_configure",
+                        {**arguments, "confirm": preview["confirm"]})
+    assert failed is False, done
+    with db_session() as session:
+        assert session.get(Project, project["id"]).coding_reviews is True

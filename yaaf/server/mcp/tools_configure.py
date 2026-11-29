@@ -57,14 +57,16 @@ def _schema(required_args: list[str], **properties) -> dict:
         "another provider) class seats move to while the billing one's provider is "
         "failing — empty credential removes it; `set_coding_key` names the credential a "
         "Code Factory's repo seats code with (Anthropic, OpenAI or Google — a factory "
-        "does not start without one)."
+        "does not start without one); `set_coding_reviews` (on) puts those seats' "
+        "reviews on the coding key too — off, they run on the billing credential."
     ),
     input_schema=_schema([],
                          verb={"type": "string", "enum": ["settings", "add_team", "repin",
                                                           "set_seat", "pay_provider",
                                                           "stop_paying_provider",
                                                           "set_fallback",
-                                                          "set_coding_key"]},
+                                                          "set_coding_key",
+                                                          "set_coding_reviews"]},
                          provider={"type": "string",
                                    "description": "pay_provider / stop_paying_provider: "
                                                   "e.g. openai, google, deepseek, "
@@ -74,6 +76,8 @@ def _schema(required_args: list[str], **properties) -> dict:
                                      "description": "pay_provider / set_fallback / "
                                                     "set_coding_key: a stored "
                                                     "credential's name"},
+                         on={"type": "boolean",
+                             "description": "set_coding_reviews: review with the coding key"},
                          name={"type": "string"},
                          goal={"type": "string"},
                          deadline={"type": "string", "description": "ISO 8601, or empty to clear"},
@@ -167,6 +171,19 @@ def project_configure(principal: Principal, session: Session, arguments: dict) -
         outcome = _call(principal, admin.set_coding_credential, project_id=project.id,
                         body=admin.CodingIn(credential_id=named.id if named else None),
                         session=session)
+    elif verb == "set_coding_reviews":
+        if not isinstance(arguments.get("on"), bool):
+            raise ToolRefusal("set_coding_reviews needs `on`: true or false")
+        on = arguments["on"]
+        preview = confirm.gate(session, principal, "project_configure", arguments, {
+            "verb": verb, "project": project.slug, "on": on,
+            "warning": "Reviews of changes and tasks will run on the coding key and bill "
+                       "against it." if on else
+                       "Reviews will run on the billing credential, like messages."})
+        if preview:
+            return preview
+        outcome = _call(principal, admin.set_coding_reviews, project_id=project.id,
+                        body=admin.CodingReviewsIn(on=on), session=session)
     elif verb == "repin":
         team = _owned(session, project, Team, str(arguments.get("team") or ""), "team")
         preview = confirm.gate(session, principal, "project_configure", arguments, {
