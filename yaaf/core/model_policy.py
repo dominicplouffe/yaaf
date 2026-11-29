@@ -216,11 +216,16 @@ CODING_MODEL = catalog.class_ref("frontier")
 
 
 def seat_context(session: Session, project: Project | None, agent,
-                 base: ModelContext | None = None) -> ModelContext:
+                 base: ModelContext | None = None, *, work=None) -> ModelContext:
     """The ModelContext one seat resolves in. Every seat's is the project's
     (`base`, when the caller already built it) — except a Code Factory's
     coding seat, whose classes resolve on the coding credential's provider, in
-    its mode, on that provider's coding CLI."""
+    its mode, on that provider's coding CLI.
+
+    `work` is the run (queued or leased) being resolved, when there is one: a
+    coding seat's run that is not coding (`project_credentials.codes_work`)
+    resolves in the project's context like any talking seat. Without it this
+    answers what the seat codes on, which is what the screens show."""
     from dataclasses import replace
 
     from yaaf.core import project_credentials
@@ -228,6 +233,9 @@ def seat_context(session: Session, project: Project | None, agent,
     base = base or context(session, project)
     coding = project_credentials.codes(session, project, agent)
     if coding is None:
+        return base
+    if work is not None and not project_credentials.codes_work(
+            project, work.kind, work.trigger, work.task_id):
         return base
     name = coding.provider or DEFAULT_PROVIDER
     return replace(base, provider=name,
@@ -237,7 +245,7 @@ def seat_context(session: Session, project: Project | None, agent,
 
 
 def seat(session: Session, project: Project | None, agent, *, runtime: str | None = None,
-         base: ModelContext | None = None):
+         base: ModelContext | None = None, work=None):
     """What `agent` runs on here: `seats.seat_for`, in the seat's own context.
     Every reader that resolves a project's seats asks this, so a coding seat
     is the same seat on the Team page, in the spend report and at the lease."""
@@ -245,7 +253,7 @@ def seat(session: Session, project: Project | None, agent, *, runtime: str | Non
     from yaaf.server.contextpack import role_version_for
 
     return seat_for(agent, role_version_for(session, agent), runtime=runtime,
-                    context=seat_context(session, project, agent, base))
+                    context=seat_context(session, project, agent, base, work=work))
 
 
 def context(session: Session, project: Project | None = None, *,

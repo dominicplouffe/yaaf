@@ -408,6 +408,9 @@ export interface CodingView {
   harness: string | null;
   /** The seats that code with it. */
   seats: string[];
+  /** Whether those seats' reviews go on it too. Off, only their task work
+      does; their inbox, notices and reviews run on the billing credential. */
+  reviews: boolean;
   /** Why the project will not start as it stands, in the server's words. */
   refusal: string | null;
 }

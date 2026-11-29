@@ -16,6 +16,9 @@ of every message. Attacked here:
   * it cannot be taken away from a running factory, nor deleted from under it
   * it travels with a setup file by name, and nothing on the agent's side of
     the API can read or move it
+  * a repo seat codes on it only when the run is coding: its inbox, notices
+    and messages run on the billing credential, and so do its reviews unless
+    the chairman turns on reviewing with the coding key
 """
 
 from __future__ import annotations
@@ -89,12 +92,15 @@ def _start(world):
     return world["client"].post(f"/admin/projects/{world['project']['id']}/start", headers=ADMIN)
 
 
-def _leased(world) -> dict:
+#: A wake to work a task: what the coding key is for.
+CODING = {"type": "wake", "reasons": [{"kind": "claimed_task", "task_id": "task_x"}]}
+
+
+def _leased(world, trigger: dict = CODING, kind: str = "agent_run") -> dict:
     with db_session() as session:
         for agent_id in world["agents"].values():
             session.add(RunQueue(id=ids.new_id(ids.RUN), project_id=world["project"]["id"],
-                                 agent_id=agent_id, kind="agent_run",
-                                 trigger={"type": "coding-key-test"}))
+                                 agent_id=agent_id, kind=kind, trigger=trigger))
     jobs = daemon.lease_and_prepare(limit=20)
     names = {v: k for k, v in world["agents"].items()}
     out = {names[j.agent_id]: j for j in jobs if j.project_id == world["project"]["id"]}
@@ -161,6 +167,10 @@ def test_every_other_kind_of_project_starts_as_it_always_did(client):
     refused = client.put(f"/admin/projects/{project_id}/coding-credential", headers=ADMIN,
                          json={"credential_id": coding})
     assert refused.status_code == 422 and "only a Code Factory" in refused.json()["detail"]
+    # Nor reviews with one.
+    reviews = client.put(f"/admin/projects/{project_id}/coding-reviews", headers=ADMIN,
+                         json={"on": True})
+    assert reviews.status_code == 422 and "only a Code Factory" in reviews.json()["detail"]
 
 
 # ── what may be a coding key ────────────────────────────────────────────────────
@@ -309,3 +319,48 @@ def test_a_drafted_coding_key_arrives_on_the_form_by_name(world):
     assert project["coding_secret_id"] == world["coding"]
     assert project["coding_credential_name"] == "Claude Max"
     assert tools.summarise({"project": project})["codes_with"] == "Claude Max"
+
+
+# ── only the coding goes on it ──────────────────────────────────────────────────
+
+
+def _wake(*kinds: str) -> dict:
+    return {"type": "wake", "reasons": [{"kind": k} for k in kinds]}
+
+
+def test_a_repo_seat_talks_on_the_billing_credential(world):
+    """29 November 2026, photo-library: of $98 its coding key paid, $32 was its
+    repo seats reading and answering messages, and most of the rest notices,
+    scenarios and reviews. Only the task work was code."""
+    assert _name(world, world["coding"]).status_code == 200
+    assert _start(world).status_code == 200
+    for trigger, kind in ((_wake("messages"), "inbox_run"), (_wake("notices"), "agent_run"),
+                          (_wake("scenarios_owed"), "agent_run")):
+        ada = _leased(world, trigger, kind)["Ada"]
+        assert ada.billing_env.get("ANTHROPIC_API_KEY") == API, (trigger, sorted(ada.billing_env))
+        assert OAT not in ada.billing_env.values()
+    # Woken for a task alongside its messages, it codes.
+    ada = _leased(world, _wake("messages", "team_task_ready"))["Ada"]
+    assert ada.billing_env.get("CLAUDE_CODE_OAUTH_TOKEN") == OAT
+
+
+def test_a_review_codes_only_when_the_chairman_says_so(world):
+    client, pid = world["client"], world["project"]["id"]
+    assert _name(world, world["coding"]).status_code == 200
+    assert _start(world).status_code == 200
+    review = _wake("change_review_owed")
+    assert OAT not in _leased(world, review)["Ada"].billing_env.values(), "off by default"
+
+    view = client.put(f"/admin/projects/{pid}/coding-reviews", headers=ADMIN, json={"on": True})
+    assert view.status_code == 200 and view.json()["reviews"] is True, view.text
+    assert _leased(world, review)["Ada"].billing_env.get("CLAUDE_CODE_OAUTH_TOKEN") == OAT
+    assert _leased(world, _wake("review_owed"))["Ada"].billing_env.get(
+        "CLAUDE_CODE_OAUTH_TOKEN") == OAT
+    # It moves reviews, not talk.
+    assert OAT not in _leased(world, _wake("messages"), "inbox_run")["Ada"].billing_env.values()
+    # The talkers never get it, whatever the switch says.
+    assert OAT not in _leased(world, review)["Sam"].billing_env.values()
+
+    assert client.get(f"/admin/projects/{pid}/export", headers=ADMIN).json()[
+        "project"]["coding_reviews"] is True
+

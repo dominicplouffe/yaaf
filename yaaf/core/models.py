@@ -825,6 +825,12 @@ class Project(Base):
     # writes the code is not also the price of every message
     # (yaaf.core.project_credentials.codes).
     coding_secret_id: Mapped[str | None] = mapped_column(ForeignKey("secrets.id"))
+    # And of a repo seat's runs, only the coding ones: a task it builds. Its
+    # inbox, its notices and its scenario writing are talk, and talk is the
+    # billing credential's. Reviewing a change or a task is talk too unless the
+    # chairman turns this on (yaaf.core.project_credentials.codes_work).
+    coding_reviews: Mapped[bool] = mapped_column(Boolean, default=False,
+                                                 server_default=false())
     # Domains/accounts the project controls; evidence from these can never be external.
     controlled_domains: Mapped[list] = mapped_column(JSONVariant, default=list)
     github_repo: Mapped[str | None] = mapped_column(String(255))

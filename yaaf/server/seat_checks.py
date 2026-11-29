@@ -54,12 +54,21 @@ def seat_problem(session: Session, project: Project, agents: list[Agent], *,
     conversation, and the chat supervisor holds R7's backstop itself."""
     # `context` names another provider for the bare classes — the fallback
     # door asking whether the seats would run there.
+    from yaaf.core import project_credentials
+
     context = context or model_policy.context(session, project)
     for agent in agents:
         found = seat_problems(session, project, agent, chat=chat, context=context,
                               fallback=fallback)
         if found.problems:
             return f"{agent.name}: {found.problems[0].text}"
+        # A coding seat talks too, on the billing credential (codes_work), so
+        # both of its sides must run — not only the one that writes the code.
+        if project_credentials.codes(session, project, agent) is not None:
+            talking = seat_problems(session, project, agent, chat=chat, context=context,
+                                    fallback=fallback, talking=True)
+            if talking.problems:
+                return f"{agent.name} (answering and reviewing): {talking.problems[0].text}"
     return None
 
 
@@ -73,9 +82,12 @@ class SeatCheck(NamedTuple):
 
 
 def seat_problems(session: Session, project: Project, agent: Agent, *,
-                  chat: bool = True, context=None, fallback: bool | None = None) -> SeatCheck:
+                  chat: bool = True, context=None, fallback: bool | None = None,
+                  talking: bool = False) -> SeatCheck:
     """Every reason one seat could not run on this project, in the order the
-    doors meet them — not only the first. The seat dialog asks before it
+    doors meet them — not only the first. `talking` checks a coding seat's
+    other side: the runs that are not coding, which resolve in the project's
+    own context. The seat dialog asks before it
     saves, so a move that needs a credential, a price and a search backend is
     one motion with all three in view, rather than three refusals in a row."""
     from yaaf.core.models import AgentKind
@@ -88,7 +100,10 @@ def seat_problems(session: Session, project: Project, agent: Agent, *,
         (project.integrations or {}).get("runtime") != "mock")
     # A coding seat resolves in its own context whichever one the caller
     # brought: failover never moves it, and the fallback door never asks it.
-    context = model_policy.seat_context(session, project, agent, context)
+    if not talking:
+        context = model_policy.seat_context(session, project, agent, context)
+    else:
+        context = context or model_policy.context(session, project)
     role_version = role_version_for(session, agent)
     seat = seat_for(agent, role_version, context=context)
     if not seat.resolved:
@@ -96,8 +111,11 @@ def seat_problems(session: Session, project: Project, agent: Agent, *,
         # pays for a model that does not exist.
         return SeatCheck([Problem("unmodelled", unmodelled(seat.model))], catalog.EFFORTS)
     found: list[Problem] = []
+    # The talking side is paid as talk: naming the seat would find the coding
+    # key whenever both keys share a provider.
     credential = project_credentials.seat_credential(session, project, seat.provider,
-                                                     fallback=fallback, agent=agent)
+                                                     fallback=fallback,
+                                                     agent=None if talking else agent)
     if credential is None and pays:
         # R5 — it fails at the door, not at 3am.
         found.append(Problem("payer", unpaid(

@@ -957,6 +957,9 @@ class ProjectCreate(BaseModel):
     # (yaaf.core.project_credentials.codes). A draft may be made without one;
     # it does not start without one.
     coding_secret_id: str | None = None
+    # And whether its reviews go on that key too. Off, a repo seat's review of
+    # a change runs on the billing credential like the rest of its talk.
+    coding_reviews: bool = False
     teams: list[TeamSpec] = Field(default_factory=list)
     # How good the work has to be, as read from the goal: {stakes, proof,
     # quote, by} (yaaf.server.bar_reading). Optional — a spec file or an older
@@ -1265,6 +1268,31 @@ class CodingIn(BaseModel):
     credential_id: str | None = None
 
 
+class CodingReviewsIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    #: Whether a repo seat's reviews run on the coding key, not the billing one.
+    on: bool
+
+
+@router.put("/projects/{project_id}/coding-reviews", dependencies=[authority.STEER])
+def set_coding_reviews(project_id: str, body: CodingReviewsIn,
+                       session: Session = Depends(db)) -> dict:
+    """Whether this Code Factory reviews with its coding key. Off by default:
+    the coding key writes the code, and judging a change is talk the billing
+    credential pays for. The chairman turns it on when he wants reviews read
+    by the coding tool. Takes effect from the next run."""
+    project = _get_project(session, project_id)
+    if not shape.is_factory(project):
+        raise HTTPException(status_code=422, detail=_NOT_A_FACTORY)
+    if project.coding_reviews != body.on:
+        project.coding_reviews = body.on
+        session.flush()
+        _audit(session, project.id, "billing.coding_reviews", "project", project.id,
+               {"on": body.on})
+    return coding_view(session, project)
+
+
 @router.get("/projects/{project_id}/coding-credential", dependencies=[authority.READ])
 def get_coding_credential(project_id: str, session: Session = Depends(db)) -> dict:
     return coding_view(session, _get_project(session, project_id))
@@ -1345,6 +1373,9 @@ def coding_view(session: Session, project: Project) -> dict:
             "harness": found.label if found else None,
             "seats": [a.name for a in _project_agents(session, project.id)
                       if project_credentials.holds_repo(session, a)],
+            # What those seats do on it: their task work always, their reviews
+            # only when this is on. The rest of what they do is billing's.
+            "reviews": bool(project.coding_reviews),
             "refusal": project_credentials.coding_refusal(session, project)}
 
 
@@ -1855,6 +1886,10 @@ def create_project(body: ProjectCreate, session: Session = Depends(db)) -> dict:
     if body.coding_secret_id:
         # Before the seats are judged: the coding seats are judged on it.
         apply_coding(session, project, body.coding_secret_id, seats=False)
+    if body.coding_reviews:
+        if not shape.is_factory(project):
+            raise HTTPException(status_code=422, detail=_NOT_A_FACTORY)
+        project.coding_reviews = True
     refuse_unrunnable_seats(session, project, _project_agents(session, project.id))
     if body.fallback_secret_id:
         apply_fallback(session, project, body.fallback_secret_id)
@@ -2131,6 +2166,7 @@ def export_project(project_id: str, include_values: bool = False,
             "coding_credential_name": (coding.name if (coding := session.get(
                 Secret, project.coding_secret_id)) else None)
             if project.coding_secret_id else None,
+            "coding_reviews": bool(project.coding_reviews),
             "ceo_role_slug": ceo_role_slug,
             "ceo_name": ceo.name,
             "ceo_daily_at": ceo.daily_at,
@@ -2449,6 +2485,7 @@ def clone_project(project_id: str, body: ProjectCloneIn, session: Session = Depe
     if source.coding_secret_id and shape.is_factory(project) \
             and resolve(session, credential_id=source.coding_secret_id) is not None:
         project.coding_secret_id = source.coding_secret_id
+    project.coding_reviews = bool(source.coding_reviews) and shape.is_factory(project)
 
     source_ceo = session.execute(
         select(Agent).where(Agent.project_id == source.id, Agent.kind == AgentKind.CEO)

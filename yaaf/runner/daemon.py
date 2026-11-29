@@ -199,7 +199,7 @@ def lease_and_prepare(limit: int = 1) -> list[RunJob]:
             # nothing piles up behind it, and it runs the moment the plan opens.
             if provider and shut:
                 reopens = _plan_reopens(session, project, provider, shut,
-                                        session.get(Agent, queued.agent_id))
+                                        _payer(project, queued, session.get(Agent, queued.agent_id)))
                 if reopens is not None:
                     queued.not_before = reopens
                     continue
@@ -244,6 +244,20 @@ def _plan_reopens(session: Session, project: Project, provider: str, shut: set[s
     return plan_usage.exhausted_until(session, token)
 
 
+def _payer(project: Project, work, agent: Agent | None) -> Agent | None:
+    """The seat to name when asking what pays this run: the seat itself when
+    the run is coding, so a repo seat is paid by the coding key; otherwise
+    nobody, so the run is paid as talk by whatever pays its provider. Only the
+    coding-key question reads the seat, and with one provider for both keys
+    (an API key to talk, a subscription to code) it is the whole answer."""
+    from yaaf.core import project_credentials
+
+    if agent is None or project_credentials.codes_work(
+            project, work.kind, work.trigger, work.task_id):
+        return agent
+    return None
+
+
 def _queued_seat(session: Session, queued: RunQueue, project: Project):
     """The seat a queued run will execute on, or None for a run that calls no
     model (a check)."""
@@ -253,7 +267,7 @@ def _queued_seat(session: Session, queued: RunQueue, project: Project):
     if agent is None:
         return None
     return model_policy.seat(session, project, agent,
-                             runtime=(project.integrations or {}).get("runtime"))
+                             runtime=(project.integrations or {}).get("runtime"), work=queued)
 
 
 def _materialize(session: Session, queued: RunQueue, project: Project,
@@ -386,8 +400,9 @@ def _materialize(session: Session, queued: RunQueue, project: Project,
         run.finished_at = utcnow()
         return None
     _pin_seat(session, run, job, seat or model_policy.seat(
-        session, project, agent, runtime=(project.integrations or {}).get("runtime")),
-        agent=agent)
+        session, project, agent, runtime=(project.integrations or {}).get("runtime"),
+        work=run),
+        agent=_payer(project, run, agent))
     job.tool_permissions = dict(role_version.tool_permissions) if role_version else {}
     job.agent_kind = agent.kind
     _offer_mail(project, agent, job)
@@ -395,10 +410,11 @@ def _materialize(session: Session, queued: RunQueue, project: Project,
     source_specs = _merge_project_data_sources(session, project, role_version, job)
     _talk_only_if_held(session, run, job)
     role_secrets = _role_secret_env(session, project, role_version)
-    job.billing_env = {**_billing_env(session, project, job.provider, agent), **role_secrets,
+    payer = _payer(project, run, agent)
+    job.billing_env = {**_billing_env(session, project, job.provider, payer), **role_secrets,
                        **_search_env(session, job)}
-    job.provider_spec = _provider_spec(session, project, job.provider, agent)
-    job.mint_secret_id = _mint_secret_id(session, project, job.provider, agent)
+    job.provider_spec = _provider_spec(session, project, job.provider, payer)
+    job.mint_secret_id = _mint_secret_id(session, project, job.provider, payer)
     # Credentials are capabilities: each variable arrives with what it is and
     # how to use it, where the recognizer library knows.
     from yaaf.core.naming import announced_credentials

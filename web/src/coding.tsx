@@ -60,7 +60,8 @@ export function CodingCard({ projectId, dash, disabled, onChanged, bare }: {
   const [error, setError] = useState("");
   const [note, setNote] = useState("");
   useEffect(() => { setView(dash.coding ?? null); },
-    [dash.coding?.credential_id, dash.coding?.refusal, dash.coding?.seats.join(",")]);
+    [dash.coding?.credential_id, dash.coding?.refusal, dash.coding?.seats.join(","),
+     dash.coding?.reviews]);
   useEffect(() => { setPick(dash.coding?.credential_id ?? ""); }, [dash.coding?.credential_id]);
   if (!view?.applies) return null;
   const current = view.credential_id ?? "";
@@ -79,11 +80,23 @@ export function CodingCard({ projectId, dash, disabled, onChanged, bare }: {
     } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   }
 
+  async function setReviews(on: boolean) {
+    setBusy(true); setError(""); setNote("");
+    try {
+      const said = await put<CodingView>(`/admin/projects/${projectId}/coding-reviews`, { on });
+      setView(said);
+      setNote(on ? "Reviews now use the coding key, from the next run."
+        : "Reviews now use the billing credential, from the next run.");
+      onChanged();
+    } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+  }
+
   return <div className="fallback" aria-label="Coding key">
     {!bare && <>
     <h3>Coding key <span className="help">required to start</span></h3>
-    <p className="help">The seats that hold the repo code with this. Everyone else — the lead,
-      the boardroom, seats that never touch the repo — runs on the billing credential above.</p>
+    <p className="help">The seats that hold the repo write their code with this. Everything
+      else — the lead, the boardroom, and the repo seats&apos; own messages, notices and reviews —
+      runs on the billing credential above.</p>
     </>}
     <Why>An Anthropic, OpenAI or Google credential, driven by that provider&apos;s own coding
       tool. A coding seat whose role names no model runs the provider&apos;s Frontier model; a
@@ -103,6 +116,17 @@ export function CodingCard({ projectId, dash, disabled, onChanged, bare }: {
     {view.credential_id && <p className="help">{view.seats.length
       ? `Coding with it: ${view.seats.join(", ")}.`
       : "No seat on this project holds the repo yet, so nothing codes with it."}</p>}
+    <div className="tswitch">
+      <label className={`tswitch-row${view.reviews ? " on" : ""}`}>
+        <input type="checkbox" role="switch" checked={view.reviews} disabled={disabled || busy}
+          onChange={(e) => setReviews(e.target.checked)} />
+        <span className="sw" aria-hidden="true" />
+        <span className="tswitch-name"><b>Review code with the coding key too</b>
+          <span className="tswitch-people">{view.reviews
+            ? "Reviews of changes and tasks run on the coding tool."
+            : "Off: reviews run on the billing credential, like messages."}</span></span>
+      </label>
+    </div>
     {error && <p className="error" role="alert"><b>Not set.</b> {error}</p>}
     {note && <p className="help ok-line" role="status">✓ {note}</p>}
   </div>;

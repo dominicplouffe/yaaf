@@ -138,8 +138,9 @@ is settled — none of them may be skipped:
     owner/name, asked if he has not said it.
   - *The coding key.* A factory is paid by two credentials, not one: the
     billing credential pays the lead and every seat that talks, and the coding
-    key (`coding_secret_id`) pays the seats that hold the repo, on its
-    provider's own coding CLI. `<install>` marks each credential that can code
+    key (`coding_secret_id`) pays the coding runs of the seats that hold the
+    repo, on its provider's own coding CLI; their messages and reviews stay
+    on billing unless the chairman turns reviews onto the coding key. `<install>` marks each credential that can code
     (`can_code`). It may be the billing credential itself, or a second one for
     the same provider — a Claude API key for the talking and a Claude
     subscription for the coding is the usual pair. With exactly one that can

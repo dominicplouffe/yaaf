@@ -99,8 +99,16 @@ message. So a factory names two:
 
 | Key | Pays | Set |
 |---|---|---|
-| Billing credential | The lead, the boardroom, and every seat whose role is not granted the repo | When you create the project |
-| Coding key | Every seat whose role is granted the repo (`github`): engineer, architect, test engineer, code reviewer, security, release | Step 3 of the form, or Settings → Money |
+| Billing credential | The lead, the boardroom, every seat whose role is not granted the repo, and the repo seats' runs that are not coding | When you create the project |
+| Coding key | The coding runs of every seat whose role is granted the repo (`github`): engineer, architect, test engineer, code reviewer, security, release | Step 3 of the form, or Settings → Money |
+
+A repo seat's run is coding when it was woken to work a task: one it holds,
+one assigned to it, or its team's next one. Its inbox, notices, scenario
+writing and answers are talk and run on the billing credential. Reviews (a
+change's code review, a task waiting in review) are talk too unless you turn
+on **Review code with the coding key too** under Settings → Money → Coding
+key. Before this split, one factory spent a third of its coding key on its
+repo seats reading and answering messages.
 
 The coding key is an Anthropic, OpenAI or Google credential, API key or
 subscription login. Its seats run on that provider's coding tool (Claude Agent
@@ -118,7 +126,7 @@ you can replace it, and you can remove it only after pausing.
 yaaf set-coding-key my-factory <credential-id>
 ```
 
-The coding key pays the repo seats and nothing else. A talking seat put on
+The coding key pays the repo seats' coding and nothing else. A talking seat put on
 the coding key's provider is refused unless the project also pays that
 provider in the usual way.
 

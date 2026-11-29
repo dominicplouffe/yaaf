@@ -104,6 +104,35 @@ def held(session: Session, project: Project, *,
     return out
 
 
+#: Wake reasons that mean the run builds: a task it holds or is about to take.
+CODING_WORK = frozenset({"claimed_task", "team_task_ready", "assignment_ready"})
+#: Wake reasons that mean the run judges someone else's work: a change's code
+#: review, or a task waiting in review. Talk, unless the chairman says otherwise.
+REVIEW_WORK = frozenset({"change_review_owed", "review_owed"})
+
+
+def codes_work(project: Project | None, kind: str | None, trigger: dict | None,
+               task_id: str | None = None) -> bool:
+    """Whether this run of a repo seat is coding, and so goes on the coding key.
+
+    The coding key is for writing code. A repo seat's inbox, its notices, its
+    scenario writing and its answers are talk and run on the billing
+    credential like everyone else's: on one factory a third of what the coding
+    key paid was its seats reading and answering messages. A review is talk
+    too unless the project turns on ``coding_reviews``. A run with no reasons
+    to read is coding when it carries a task.
+    """
+    if kind != "agent_run":
+        return False
+    reasons = {r.get("kind") for r in ((trigger or {}).get("reasons") or [])
+               if isinstance(r, dict)}
+    if not reasons:
+        return task_id is not None
+    if reasons & CODING_WORK:
+        return True
+    return bool(project is not None and project.coding_reviews and reasons & REVIEW_WORK)
+
+
 def credential_for(session: Session, project: Project, provider: str, *,
                    fallback: bool | None = None, agent: Agent | None = None) -> Secret | None:
     """What pays a run on `provider` — `agent`'s run, when one is named. A

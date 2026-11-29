@@ -108,7 +108,8 @@ export function MoneySection({ projectId, dash, rules, reload, onSaved, onError,
                 ? <><b className="crit-ink">Not set.</b> {coding.refusal ?? "The seats that hold the repo code with this."}</>
                 : <><b>{coding.name}</b>{coding.harness && <span className="help"> · on {coding.harness}</span>}
                     <span className="pset-line help">{coding.seats.length
-                      ? `Coding with it: ${coding.seats.join(", ")}.` : "No seat holds the repo yet."}</span></>}
+                      ? `Coding with it: ${coding.seats.join(", ")}${coding.reviews ? ", reviews included" : ""}. Their messages${coding.reviews ? "" : " and reviews"} use the billing credential.`
+                      : "No seat holds the repo yet."}</span></>}
               actions={<button type="button" className={`small${codingMissing ? " primary" : ""}`}
                 onClick={() => setPanel("coding")}>{codingMissing ? "Choose a coding key" : "Change"}</button>} />
           )}
