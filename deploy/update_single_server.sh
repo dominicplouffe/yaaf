@@ -16,6 +16,8 @@
 #   deploy/update_single_server.sh --keep-chat    # leave resident chat sessions running
 #   deploy/update_single_server.sh --skip-roles   # do not load roles new to the checkout
 #   deploy/update_single_server.sh --build        # build images from source, never pull
+#   deploy/update_single_server.sh --wait 60      # wait up to 60 min for agent runs (0 = no limit)
+#   deploy/update_single_server.sh --no-wait      # restart even with agent runs in flight
 #   deploy/update_single_server.sh --admin-email you@example.com
 #                                            # the first update after people
 #                                            # arrived: make this account the admin
@@ -23,6 +25,7 @@
 set -euo pipefail
 
 PULL="yes"; BACKUP="yes"; RESTART_CHAT="yes"; SKIP_ROLES="no"; ADMIN_EMAIL=""; BUILD_MODE=""
+WAIT_MIN="30"
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -31,8 +34,11 @@ while [ $# -gt 0 ]; do
     --keep-chat) RESTART_CHAT="no"; shift ;;
     --skip-roles) SKIP_ROLES="yes"; shift ;;
     --build)     BUILD_MODE="build"; shift ;;
+    --wait)      WAIT_MIN="${2:?--wait needs minutes}"; shift 2
+                 case "$WAIT_MIN" in ''|*[!0-9]*) echo "--wait takes whole minutes" >&2; exit 2 ;; esac ;;
+    --no-wait)   WAIT_MIN="skip"; shift ;;
     --admin-email) ADMIN_EMAIL="${2:?--admin-email needs an address}"; shift 2 ;;
-    -h|--help)   sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help)   sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown argument: $1 (try --help)" >&2; exit 2 ;;
   esac
 done
@@ -96,6 +102,21 @@ fi
 # runs execute inside; skipping it leaves runs on stale code after an update.
 say "Images"
 prepare_images "$BUILD_MODE"
+
+# Build first, then wait: a restart cuts every agent run in flight, and a check
+# made before a build of several minutes says nothing about the moment of the
+# restart. On 29 Nov 2026 a run started five seconds after that kind of check
+# and was reaped by the restart that followed the build.
+say "Agent runs"
+if [ "$WAIT_MIN" = "skip" ]; then
+  warn "not waiting (--no-wait) — any run in flight is cut and done again"
+elif wait_for_idle $((WAIT_MIN * 60)); then
+  ok "none in flight — restarting now"
+else
+  die "agent runs still in flight after ${WAIT_MIN} min — nothing was restarted. The images
+    are ready, so a re-run is quick: wait longer with --wait <minutes> (0 = no limit),
+    or cut them with --no-wait."
+fi
 migrate_sandbox_network
 # --remove-orphans: the proxy service was removed with the egress allowlist;
 # an orphaned squid container would sit there advertising containment nothing uses.

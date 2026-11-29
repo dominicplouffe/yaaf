@@ -377,6 +377,36 @@ dump_database() {
   return 1
 }
 
+# ── runs in flight ────────────────────────────────────────────────────────────
+# A restart reaps every agent run that is mid-flight, and its work is done
+# again from the start. Resident chat sessions are not counted: they are
+# adopted across a restart, not cut.
+runs_in_flight() {
+  compose exec -T db psql -U yaaf -d yaaf -At -c \
+    "select count(*) from runs where status='running' and kind<>'chat_session'" \
+    2>/dev/null | tr -d '[:space:]'
+}
+
+# Wait until no agent run is in flight. Called after the images are ready, so
+# the restart follows the last check by seconds rather than by a build.
+# $1: seconds to wait at most (0 = no limit). Returns 1 if runs are still in
+# flight when that runs out; 0 once idle, or when there is no database to ask.
+wait_for_idle() {
+  local max="${1:-1800}" deadline n last=""
+  deadline=$((SECONDS + max))
+  while :; do
+    n="$(runs_in_flight)"
+    case "$n" in
+      ""|*[!0-9]*) warn "could not count runs in flight (is the db up?) — not waiting"; return 0 ;;
+      0) return 0 ;;
+    esac
+    if [ "$max" -gt 0 ] && [ $SECONDS -ge $deadline ]; then return 1; fi
+    [ "$n" != "$last" ] && warn "$n agent run(s) in flight — waiting for them to finish"
+    last="$n"
+    sleep 5
+  done
+}
+
 # ── images ────────────────────────────────────────────────────────────────────
 # Two images: the app (api and runner) and the sandbox each agent run executes
 # inside. CI publishes both for every commit on main, tagged sha-<commit>

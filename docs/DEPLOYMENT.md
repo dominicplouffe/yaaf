@@ -146,8 +146,10 @@ deploy/update_single_server.sh
 ```
 
 It refuses to run on a checkout with local edits, then: pulls, dumps the
-database to `backups/`, gets both images for the new code, restarts, and checks the
-migrations applied. Migrations need no extra step. That dump is for undoing a
+database to `backups/`, gets both images for the new code, waits until no agent
+run is in flight, restarts, and checks the migrations applied. It waits after the
+images are ready, not before, so no run can start during a build and be cut by
+the restart. Migrations need no extra step. That dump is for undoing a
 bad migration; for real backups, see [Backups](#backups).
 
 | Flag | Effect |
@@ -156,6 +158,8 @@ bad migration; for real backups, see [Backups](#backups).
 | `--build` | Build the images from source instead of pulling them |
 | `--no-backup` | Skip the backup (not recommended) |
 | `--keep-chat` | Leave running CEO chat sessions on the old code |
+| `--wait <min>` | Wait this long for agent runs to finish (default 30; `0` = no limit). Past it, nothing restarts |
+| `--no-wait` | Restart even with agent runs in flight; they are cut and done again |
 
 yaaf is pre-1.0. Read the commit log before you update a server with running
 projects.
