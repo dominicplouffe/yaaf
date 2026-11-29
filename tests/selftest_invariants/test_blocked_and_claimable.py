@@ -204,3 +204,36 @@ def test_a_team_task_the_lead_wrote_goes_to_its_teammate(client):
     assert _wakes_for(project, "Emp2") == [task]
     assert client.post(f"/agent/tasks/{task}/claim", headers=bearer(lead)).status_code == 403
     assert client.post(f"/agent/tasks/{task}/claim", headers=bearer(emp)).status_code == 200
+
+
+def _forecast(project: dict) -> dict:
+    from datetime import timedelta
+
+    from yaaf.core.constitution import effective
+    from yaaf.core.models import Project, utcnow
+    from yaaf.server import capacity
+    with db_session() as session:
+        proj = session.get(Project, project["id"])
+        return capacity.capacity_forecast(session, proj, effective(session, proj.id),
+                                          utcnow() + timedelta(hours=24))
+
+
+def test_the_forecast_spreads_team_tasks_across_the_teammates(client):
+    """The forecast used to pin every open team task on the lead, so it
+    predicted a one-desk chain the claim rule no longer makes. Four tasks on
+    a team of two are two per seat."""
+    project = _two_teams(client, "forecast")
+    ceo, _lead, _emp = _tokens(project)
+    for n in range(4):
+        _team_task(client, project, ceo, 0, f"Piece {n}")
+    forecast = _forecast(project)
+    assert forecast["needed"] == 4 and forecast["movers"] == 2, forecast
+    assert forecast["unowned_tasks"] == 0
+
+
+def test_the_forecast_never_hands_a_team_task_to_another_team(client):
+    project = _two_teams(client, "forecastteam")
+    ceo, _lead, _emp = _tokens(project)
+    _team_task(client, project, ceo, 0, "Only Alpha's")
+    forecast = _forecast(project)
+    assert forecast["movers"] == 1, "one task, one Alpha seat; Beta's Other is not counted"

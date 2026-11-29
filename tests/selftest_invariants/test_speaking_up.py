@@ -199,8 +199,10 @@ def test_capacity_counts_every_limit_not_just_the_daily_cap(client):
 def test_one_desk_holding_the_work_is_a_serial_chain(client):
     """The constraint the old prose arithmetic could not express. Three tasks
     on one desk at one wake an hour take three hours, however much daily
-    allowance is left."""
-    project = make_project(client, constitution={"wakes_per_agent_per_hour": 1})
+    allowance is left. One desk means a team of one: a teammate takes the next
+    team task while the lead holds one, so a team of two is two desks."""
+    project = make_project(client, constitution={"wakes_per_agent_per_hour": 1}, teams=[
+        {"role_slug": "worker", "name": "Alpha", "employees": ["Lead"], "lead": "Lead"}])
     _drain()
     team_id = project["teams"][0]["id"]
     with db_session() as session:

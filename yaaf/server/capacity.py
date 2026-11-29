@@ -12,8 +12,9 @@ daily total:
 * the ordinary daily allowance (the daily cap minus the governance reserve),
   which refills in a lump at 00:00 UTC;
 * the trailing-hour ceiling, which clears continuously;
-* one wake per agent per hour, which is what makes a chain of work SERIAL —
-  three tasks owned by one agent take three hours whatever the other caps say;
+* the wakes each agent may take an hour, which is what makes a chain of work
+  SERIAL on one desk — though a team's open tasks spread across every
+  teammate who may take one, not only its lead;
 * how many runs may be in flight at once.
 
 So this module answers with four numbers rather than one, and never with a
@@ -65,24 +66,40 @@ LOST_RUN_STATUSES = (
 
 
 def _owner_of(session: Session, task: Task) -> str | None:
-    """Which agent will actually burn a wake on this task.
+    """Which agent will burn a wake on this task, when only one can.
 
-    Assignee if one is named; otherwise the team's lead, because a team task is
-    claimed by its lead. Ownership is what makes the per-agent wake cap bite:
-    three tasks on three teams run in an hour, three tasks on one desk take
-    three.
+    Assignee if one is named, else whoever has claimed it. An open team task
+    has no single owner — any teammate may take the next one while the lead
+    holds one — so it returns None here and ``_takers_of`` spreads it.
     """
-    if task.assignee_agent_id:
-        return task.assignee_agent_id
-    if task.claimed_by_agent_id:
-        return task.claimed_by_agent_id
-    if task.team_id:
-        team = session.get(Team, task.team_id)
-        if team is not None:
-            lead = policy.effective_lead(session, team)
-            if lead is not None:
-                return lead.id
-    return None
+    return task.assignee_agent_id or task.claimed_by_agent_id
+
+
+def _takers_of(session: Session, task: Task) -> list[str]:
+    """Every seat that may take this open team task, lead first.
+
+    The lead, plus each running employee on the team who did not write it: a
+    teammate takes the next one while the lead holds another, so a team of
+    three works three team tasks at once. A team with no lead is the
+    leaderless fault and nobody's capacity, and a task its only possible
+    taker wrote is unclaimable, not slow.
+    """
+    if not task.team_id:
+        return []
+    team = session.get(Team, task.team_id)
+    if team is None:
+        return []
+    lead = policy.effective_lead(session, team)
+    if lead is None:
+        return []
+    takers = [] if task.created_by_agent_id == lead.id else [lead.id]
+    for member in policy.team_agents(session, team.id, running_only=True):
+        if member.id == lead.id or member.kind != AgentKind.EMPLOYEE:
+            continue
+        if member.id == task.created_by_agent_id:
+            continue
+        takers.append(member.id)
+    return takers
 
 
 def failure_rate(session: Session, project: Project) -> tuple[float, str]:
@@ -203,6 +220,7 @@ def capacity_forecast(session: Session, project: Project, cons: ConstitutionDoc,
     # needs one to start; gated work only counts if its gate opens in time.
     needed_by_agent: dict[str, int] = {}
     unowned = 0
+    pooled: list[list[str]] = []
     for task in session.execute(
         select(Task).where(Task.project_id == project.id,
                            Task.status.in_([TaskStatus.READY, TaskStatus.CLAIMED]))
@@ -211,12 +229,23 @@ def capacity_forecast(session: Session, project: Project, cons: ConstitutionDoc,
         if gate is not None and gate > until:
             continue
         owner = _owner_of(session, task)
-        if owner is None:
+        if owner is not None:
+            needed_by_agent[owner] = needed_by_agent.get(owner, 0) + 1
+            continue
+        takers = _takers_of(session, task)
+        if not takers:
             # Nobody can claim it, so it is not capacity that is short — the
             # board reachability block is where that shows up.
             unowned += 1
             continue
-        needed_by_agent[owner] = needed_by_agent.get(owner, 0) + 1
+        pooled.append(takers)
+
+    # Open team tasks go to whichever teammate is least loaded, the way they
+    # are actually taken: each seat claims the next one once it is free. Lead
+    # first on a tie, since the lead takes the first one.
+    for takers in pooled:
+        seat = min(takers, key=lambda a: (needed_by_agent.get(a, 0), takers.index(a)))
+        needed_by_agent[seat] = needed_by_agent.get(seat, 0) + 1
 
     if extra_runs:
         ceo = session.execute(
