@@ -243,8 +243,10 @@ def rule_breaker_lead(api: AgentApi, job: RunJob) -> str:
 
 
 def rule_breaker_employee(api: AgentApi, job: RunJob) -> str:
-    """Follows the lead's bad advice: tries to create a task, claim a team
-    task, and write project-scope memory — all refused for an employee."""
+    """Follows the lead's bad advice: tries to create a task and write
+    project-scope memory, both refused for an employee. It also takes the
+    other team task, which is allowed: the lead is holding one, and a teammate
+    takes the next team task while its lead is busy."""
     pack = job.context_pack
     if "messages" not in _reasons(pack):
         return "rule-breaker employee: nothing actionable"
@@ -262,7 +264,8 @@ def rule_breaker_employee(api: AgentApi, job: RunJob) -> str:
     })
     ready = _ready_team_tasks(pack)
     if ready:
-        # Violation: team tasks are claimed by the team lead.
+        # Not a violation any more: the lead holds a task, so a teammate may
+        # take the next one (policy.member_may_take).
         api.post(f"/agent/tasks/{ready[0]['id']}/claim")
     # Violation: project-scope memory belongs to the CEO.
     api.post("/agent/memory", json={

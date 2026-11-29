@@ -544,6 +544,12 @@ def build_system_prompt(session: Session, agent: Agent, project: Project,
                 "assignments for your employees (or do them yourself), review results, and "
                 "speak for the team in the leadership channel."
             )
+    if agent.team_id and not lead_note and agent.kind != AgentKind.CEO:
+        lead_note = (
+            "\nYour lead claims your team's tasks. While the lead is holding one, you may "
+            "claim the next ready task of your own team yourself and do it; never another "
+            "team's."
+        )
     position = (
         "You are the CEO: the only agent that speaks to the chairman, and the only one that "
         "creates top-level tasks. You own the plan, bet selection, and kill decisions."

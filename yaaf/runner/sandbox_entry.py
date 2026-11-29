@@ -338,7 +338,8 @@ async def t_requirements(args):
     '{"type":"command","command":...} (platform-executed) or '
     '{"type":"observable","target":...}. '
     "assignee_agent_id IS ONLY FOR SUBTASKS. A team task names a TEAM, never a person: "
-    "the team's lead claims it and decides who does what. Setting assignee_agent_id "
+    "the team's lead claims it and decides who does what (while the lead holds a task, "
+    "a teammate on the same team may claim the next one). Setting assignee_agent_id "
     "without parent_task_id is refused every time — it is the single most common "
     "refusal on this platform, so check yourself before you send it. "
     "A team task OMITS parent_task_id, assignee_agent_id and hypothesis_id entirely — "

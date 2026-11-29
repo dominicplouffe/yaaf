@@ -135,3 +135,72 @@ def test_a_test_that_reaches_a_git_remote_is_refused(client):
     fine = _task(client, project, ceo, "Read the log",
                  {"type": "command", "command": "git log -1 --format=%H | grep -q ."})
     assert fine.status_code == 200, fine.text
+
+
+# ── a teammate takes the next team task while the lead holds one ──────────────
+
+
+def _two_teams(client, slug: str) -> dict:
+    return make_project(client, slug=slug, teams=[
+        {"role_slug": "worker", "name": "Alpha", "employees": ["Lead", "Emp2"], "lead": "Lead"},
+        {"role_slug": "worker", "name": "Beta", "employees": ["Other"]}])
+
+
+def _team_task(client, project, ceo, team_index, title):
+    return client.post("/agent/tasks", json={
+        "team_id": project["teams"][team_index]["id"], "title": title, "goal": "and prove it",
+        "success_test": CMD, "produces_external_evidence": True}, headers=bearer(ceo)).json()["id"]
+
+
+def _wakes_for(project: dict, name: str) -> list[str]:
+    from yaaf.core.models import Agent, utcnow
+    from yaaf.server import dispatcher
+    with db_session() as session:
+        agent = session.get(Agent, agent_by_name(project, name))
+        return [r["task_id"] for r in dispatcher._work_reasons(session, agent, utcnow())
+                if r["kind"] == "team_task_ready"]
+
+
+def test_a_teammate_takes_the_next_team_task_while_the_lead_holds_one(client):
+    """28 November 2026: Analytics' lead claimed all seven of its tasks, 65
+    task-minutes waited behind her, and her teammate closed none."""
+    project = _two_teams(client, "teammate")
+    ceo, lead, emp = _tokens(project)
+    first = _team_task(client, project, ceo, 0, "Read the ad account")
+    second = _team_task(client, project, ceo, 0, "Read the business side")
+
+    refused = client.post(f"/agent/tasks/{first}/claim", headers=bearer(emp))
+    assert refused.status_code == 403, "the lead is free: the task is the lead's"
+    assert "claimed by the team lead" in refused.text
+    assert _wakes_for(project, "Emp2") == [], "and the teammate is not woken for it"
+
+    assert client.post(f"/agent/tasks/{first}/claim", headers=bearer(lead)).status_code == 200
+    assert _wakes_for(project, "Emp2") == [second], "the lead is busy: wake the teammate"
+    taken = client.post(f"/agent/tasks/{second}/claim", headers=bearer(emp))
+    assert taken.status_code == 200, taken.text
+    assert _status(second) == TaskStatus.CLAIMED
+
+
+def test_another_team_never_takes_a_team_task(client):
+    project = _two_teams(client, "otherteam")
+    ceo, lead, _emp = _tokens(project)
+    _, other = live_token(project["id"], agent_by_name(project, "Other"))
+    first = _team_task(client, project, ceo, 0, "Read the ad account")
+    second = _team_task(client, project, ceo, 0, "Read the business side")
+    client.post(f"/agent/tasks/{first}/claim", headers=bearer(lead))
+    refused = client.post(f"/agent/tasks/{second}/claim", headers=bearer(other))
+    assert refused.status_code == 403 and "another team" in refused.text
+    assert _wakes_for(project, "Other") == []
+
+
+def test_a_team_task_the_lead_wrote_goes_to_its_teammate(client):
+    """The lead may never claim a task it wrote the test for; with a teammate
+    on the team that is no longer a task nobody can claim."""
+    project = _two_teams(client, "leadwrote")
+    ceo, lead, emp = _tokens(project)
+    task = _team_task(client, project, ceo, 0, "Pull the spend side")
+    with db_session() as session:
+        session.get(Task, task).created_by_agent_id = agent_by_name(project, "Lead")
+    assert _wakes_for(project, "Emp2") == [task]
+    assert client.post(f"/agent/tasks/{task}/claim", headers=bearer(lead)).status_code == 403
+    assert client.post(f"/agent/tasks/{task}/claim", headers=bearer(emp)).status_code == 200

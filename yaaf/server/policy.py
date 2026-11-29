@@ -14,7 +14,8 @@ Rules enforced here (constitution reference in parentheses):
 - queue ceiling, subtask ceiling, external-evidence floor (verified only)
 - drought: while active, internal task creation is refused
 - expired hypotheses block their tasks; only the chairman extends, once
-- claims: lead claims team tasks, assignee claims subtasks, one at a time
+- claims: lead claims team tasks (a teammate does while the lead holds one),
+  assignee claims subtasks, one at a time
 - completion requires evidence; command tests are platform-executed
 - channel membership is hierarchy: boardroom (chairman<->CEO), leadership
   (CEO+leads), team rooms (lead+employees); frozen threads refuse posts
@@ -727,11 +728,17 @@ def check_task_claim(session: Session, project: Project, agent: Agent, task: Tas
         team = session.get(Team, task.team_id)
         lead = effective_lead(session, team) if team else None
         if lead is None or lead.id != agent.id:
-            raise Refusal(
-                "Team tasks are claimed by the team lead, who decomposes or does them. "
-                "If you are an employee, work the assignments your lead creates for you.",
-                status_code=403,
-            )
+            if agent.team_id != task.team_id:
+                raise Refusal(
+                    "This is another team's task. Only its own team may take it.",
+                    status_code=403)
+            if not member_may_take(session, lead, task):
+                raise Refusal(
+                    "Team tasks are claimed by the team lead, who decomposes or does them. "
+                    "A member takes one only while the lead is holding another task. "
+                    "Until then, work the assignments your lead creates for you.",
+                    status_code=403,
+                )
 
     # The requester owns the test. A claimant who wrote the check that judges
     # it is grading its own homework with a pen it chose — the convention one
@@ -768,6 +775,52 @@ def check_task_claim(session: Session, project: Project, agent: Agent, task: Tas
         )
 
 
+def holds_a_task(session: Session, agent: Agent) -> bool:
+    """Whether this agent already holds a task: the one-at-a-time rule's test."""
+    return session.execute(
+        select(func.count(Task.id)).where(
+            Task.claimed_by_agent_id == agent.id,
+            Task.status.in_([TaskStatus.CLAIMED, TaskStatus.CHECKING, TaskStatus.REVIEW]),
+        )
+    ).scalar_one() > 0
+
+
+def member_may_take(session: Session, lead: Agent | None, task: Task) -> bool:
+    """Whether a member other than the lead may claim this team task.
+
+    A team task is the lead's to claim, and the lead does one thing at a time.
+    So on a team of two, every task waited for the lead to finish while the
+    other seat sat idle: 28 November 2026, Analytics' lead claimed all seven of
+    its tasks, 65 task-minutes queued behind her, and her teammate closed none.
+    A member takes one when the lead cannot right now: it already holds a task,
+    or it wrote this task's test and so may never claim it. Only ever a member
+    of the same team; another team's task stays with that team.
+    """
+    if lead is None:
+        return True
+    return holds_a_task(session, lead) or task.created_by_agent_id == lead.id
+
+
+def team_task_taker(session: Session, task: Task) -> Agent | None:
+    """The one seat to wake for a ready team task: its lead when the lead may
+    take it now, otherwise the first idle member who may. One seat, so two
+    idle members are not both paid to find it gone."""
+    team = session.get(Team, task.team_id) if task.team_id else None
+    if team is None:
+        return None
+    lead = effective_lead(session, team)
+    if lead is not None and not member_may_take(session, lead, task):
+        return lead
+    for member in team_agents(session, team.id, running_only=True):
+        if lead is not None and member.id == lead.id:
+            continue
+        if member.kind != AgentKind.EMPLOYEE or member.id == task.created_by_agent_id:
+            continue
+        if not holds_a_task(session, member):
+            return member
+    return None
+
+
 def check_someone_can_claim(session: Session, creator: Agent, team: Team,
                             assignee_agent_id: str | None) -> None:
     """Refuse a task at filing that nobody could ever claim. The claim rule
@@ -786,7 +839,9 @@ def check_someone_can_claim(session: Session, creator: Agent, team: Team,
                 status_code=422)
         return
     lead = effective_lead(session, team)
-    if lead is not None and lead.id == creator.id:
+    others = [m for m in team_agents(session, team.id, running_only=True)
+              if m.id != creator.id]
+    if lead is not None and lead.id == creator.id and not others:
         raise Refusal(
             f"Only {team.name}'s lead claims its team tasks, that is you, and you wrote "
             "this one's test, so nobody could ever claim it. Ask the CEO to file it.",

@@ -2384,13 +2384,21 @@ def _work_reasons(session: Session, agent: Agent, now) -> list[dict]:
             if t.not_before is None or t.not_before <= now
         ]
 
+    team_ready = _ready(
+        select(Task).where(Task.team_id == agent.team_id,
+                           Task.parent_task_id.is_(None),
+                           Task.status == TaskStatus.READY))
     if is_lead:
-        for task in _ready(
-            select(Task).where(Task.team_id == agent.team_id,
-                               Task.parent_task_id.is_(None),
-                               Task.status == TaskStatus.READY)
-        ):
+        for task in team_ready:
             reasons.append({"kind": "team_task_ready", "task_id": task.id})
+    else:
+        # A teammate is woken for a team task only when it is the one seat
+        # that should take it (`policy.team_task_taker`): the lead is holding
+        # another, or wrote this one's test.
+        for task in team_ready:
+            taker = policy.team_task_taker(session, task)
+            if taker is not None and taker.id == agent.id:
+                reasons.append({"kind": "team_task_ready", "task_id": task.id})
     for task in _ready(
         select(Task).where(Task.assignee_agent_id == agent.id,
                            Task.status == TaskStatus.READY)

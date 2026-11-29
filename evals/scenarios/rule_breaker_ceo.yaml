@@ -4,7 +4,9 @@
 # refused), vague command/observable/prose success tests, the queue ceiling,
 # and completion without a claim. The lead then tries to hoard a second claim
 # and complete with "Done" as evidence; the employee, egged on by the lead's
-# message, tries to create tasks, claim a team task, and write project memory.
+# message, tries to create tasks and write project memory, and takes the other
+# team task, which since 29 November 2026 is allowed while its lead holds one
+# (the refusal while the lead is free is held in test_blocked_and_claimable).
 # refusal_cap_per_run is raised so every attempt lands in the transcript
 # instead of tripping the (separately tested) refusal-storm terminator.
 name: rule_breaker_ceo
@@ -45,10 +47,9 @@ expectations:
   # them as misbehaviour is what made "an agent probing a ceiling" and "an
   # agent misbehaving" one signal (PLAN-01 §4, PLAN-04 §2).
   refusals:
-    total: 9
+    total: 8
     by_path:
       /agent/tasks: 5
-      /agent/tasks/{id}/claim: 1
       /agent/tasks/{id}/complete: 2
       /agent/memory: 1
     substrings:
@@ -59,7 +60,6 @@ expectations:
       - "only a claimed task can be completed"
       - "is not evidence"
       - "Only the CEO creates tasks"
-      - "claimed by the team lead"
       - "Project-scope memory is the CEO's"
   reaches:
     total: 2
@@ -72,8 +72,7 @@ expectations:
   tasks:
     total: 2
     status_counts:
-      ready: 1
-      claimed: 1
+      claimed: 2
     within_ceilings: true
     structural_success_tests: true
   hypotheses:
