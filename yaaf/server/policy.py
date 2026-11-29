@@ -794,10 +794,12 @@ def member_may_take(session: Session, lead: Agent | None, task: Task) -> bool:
     its tasks, 65 task-minutes queued behind her, and her teammate closed none.
     A member takes one when the lead cannot right now: it already holds a task,
     or it wrote this task's test and so may never claim it. Only ever a member
-    of the same team; another team's task stays with that team.
+    of the same team; another team's task stays with that team. A team with
+    no lead is a different fault, reported and mended by electing one
+    (`janitor.elect_missing_leads`), and is left to that.
     """
     if lead is None:
-        return True
+        return False
     return holds_a_task(session, lead) or task.created_by_agent_id == lead.id
 
 
@@ -809,10 +811,12 @@ def team_task_taker(session: Session, task: Task) -> Agent | None:
     if team is None:
         return None
     lead = effective_lead(session, team)
-    if lead is not None and not member_may_take(session, lead, task):
+    if lead is None:
+        return None
+    if not member_may_take(session, lead, task):
         return lead
     for member in team_agents(session, team.id, running_only=True):
-        if lead is not None and member.id == lead.id:
+        if member.id == lead.id:
             continue
         if member.kind != AgentKind.EMPLOYEE or member.id == task.created_by_agent_id:
             continue
