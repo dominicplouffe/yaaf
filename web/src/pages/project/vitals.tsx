@@ -110,8 +110,22 @@ function gates(dash: Dashboard, vitals: VitalsView | null): Gate[] {
       hint: `${a.pacing.used} of ${a.pacing.cap} in the last 60 minutes`
         + (a.pacing.frees_at ? `; the next one may start at ${time(a.pacing.frees_at)}` : "")
         + `. ${COUNTS}` },
-    { key: "agent", label: b === "agents_busy" ? "Agents busy" : "Agent free",
-      state: b === "wake_ceiling" || b === "coalescing" ? "stop" : b === "agents_busy" ? "busy" : "ok" },
+    // "✕ Agent free" was this chip's reading while an agent sat free and
+    // deliberately held: it said the opposite of what was true. Each wall
+    // names itself; batching is a choice, not a stop, so it is not a ✕.
+    b === "coalescing"
+      ? { key: "agent", label: "Batching messages", state: "busy",
+          hint: "An agent is free, but a message or two is not worth a run on its own. "
+            + "It runs once a few pile up or the oldest has waited a few minutes"
+            + (a.coalescing.ripe_at ? ` (by ${time(a.coalescing.ripe_at)})` : "")
+            + ". Your messages wake it at once." }
+      : b === "wake_ceiling"
+      ? { key: "agent", label: "Agent wake limit", state: "stop",
+          hint: `Each agent may start ${a.wake_ceiling.cap} runs an hour, and every agent with work has used them`
+            + (a.wake_ceiling.frees_at ? `; the next may start at ${time(a.wake_ceiling.frees_at)}` : "")
+            + "." }
+      : { key: "agent", label: b === "agents_busy" ? "Agents busy" : "Agent free",
+          state: b === "agents_busy" ? "busy" : "ok" },
     { key: "slot", label: `Run slots ${a.concurrency.in_flight}/${a.concurrency.cap}`,
       state: b === "concurrency" ? "busy" : "ok" },
   ];
