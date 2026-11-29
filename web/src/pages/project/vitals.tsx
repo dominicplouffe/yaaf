@@ -89,6 +89,18 @@ interface Gate { key: string; label: string; state: "ok" | "stop" | "busy"; hint
 const COUNTS = "Counts runs where an agent works. Reading messages, checks and scans "
   + "are not counted. A run counts when it starts, so the count can pass the limit by one.";
 
+/** The batching rule in plain words, with the server's own numbers. */
+function batchingHint(c: Dashboard["activity"]["coalescing"]): string {
+  const r = c.rule;
+  const rule = r
+    ? `It runs when ${r.count} messages are waiting, or once the oldest has waited ${r.message_minutes} minutes`
+      + ` (system notices: ${r.notice_count}, or ${r.notice_minutes} minutes)`
+    : "It runs once a few pile up or the oldest has waited a few minutes";
+  return "An agent is free, but one or two messages are not worth a run on their own. "
+    + rule + (c.ripe_at ? `; at the latest ${time(c.ripe_at)}` : "")
+    + ". Your own messages wake it at once.";
+}
+
 function gates(dash: Dashboard, vitals: VitalsView | null): Gate[] {
   const a = dash.activity;
   const b = a.blocked_by;
@@ -115,10 +127,7 @@ function gates(dash: Dashboard, vitals: VitalsView | null): Gate[] {
     // names itself; batching is a choice, not a stop, so it is not a ✕.
     b === "coalescing"
       ? { key: "agent", label: "Batching messages", state: "busy",
-          hint: "An agent is free, but a message or two is not worth a run on its own. "
-            + "It runs once a few pile up or the oldest has waited a few minutes"
-            + (a.coalescing.ripe_at ? ` (by ${time(a.coalescing.ripe_at)})` : "")
-            + ". Your messages wake it at once." }
+          hint: batchingHint(a.coalescing) }
       : b === "wake_ceiling"
       ? { key: "agent", label: "Agent wake limit", state: "stop",
           hint: `Each agent may start ${a.wake_ceiling.cap} runs an hour, and every agent with work has used them`

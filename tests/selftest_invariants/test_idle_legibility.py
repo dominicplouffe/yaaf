@@ -381,6 +381,14 @@ def test_a_batched_wake_names_the_minute_it_lands(client):
     assert state["blocked_by"] == "coalescing"
     assert state["coalescing"]["ripe_at"], "a batching window must name its end"
     assert state["brief"]["clears_at"] == state["coalescing"]["ripe_at"]
+    # The rule travels with the wait, so the screen states the dispatcher's
+    # numbers rather than a copy of them.
+    assert state["coalescing"]["rule"] == {
+        "count": dispatcher.MESSAGE_COALESCE_COUNT,
+        "message_minutes": dispatcher.MESSAGE_COALESCE_MINUTES,
+        "notice_count": dispatcher.NOTICE_COALESCE_COUNT,
+        "notice_minutes": dispatcher.NOTICE_COALESCE_MINUTES,
+    }
     with db_session() as session:
         assert dispatcher.dispatch_once(session) == 0
 

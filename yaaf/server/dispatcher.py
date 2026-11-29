@@ -1688,6 +1688,14 @@ def activity_state(session: Session, project: Project, cons: ConstitutionDoc) ->
         "coalescing": {
             "ripe_at": min(batches) if batches else None,
             "agents_held": len(batches),
+            # The rule itself, so a screen can state it instead of keeping its
+            # own copy of these numbers to drift from.
+            "rule": {
+                "count": MESSAGE_COALESCE_COUNT,
+                "message_minutes": MESSAGE_COALESCE_MINUTES,
+                "notice_count": NOTICE_COALESCE_COUNT,
+                "notice_minutes": NOTICE_COALESCE_MINUTES,
+            },
         },
         "concurrency": {"in_flight": in_flight, "cap": max_concurrent},
         "waiting": {

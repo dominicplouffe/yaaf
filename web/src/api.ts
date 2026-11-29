@@ -311,7 +311,10 @@ export interface Activity {
       when nothing is actually held behind it. */
   wake_ceiling: { cap: number; frees_at: string | null; agents_held: number };
   /** Notices and messages waiting for a third, or for the oldest to age out. */
-  coalescing: { ripe_at: string | null; agents_held: number };
+  coalescing: { ripe_at: string | null; agents_held: number;
+    /** The batching rule: run at `count` waiting, or once the oldest has
+        waited its minutes. Messages and notices each have their own. */
+    rule: { count: number; message_minutes: number; notice_count: number; notice_minutes: number } };
   concurrency: { in_flight: number; cap: number };
   /** The reading lane: wakes that only read messages, on their own ceiling. */
   inbox_runs: InboxReading;
