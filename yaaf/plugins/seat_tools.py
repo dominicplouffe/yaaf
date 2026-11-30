@@ -36,6 +36,14 @@ def _refusal(message: str, status: int = 422):
     return Refusal(message, status_code=status)
 
 
+def _correctable(message: str, status: int = 422):
+    """A refusal some other form of the same call gets past (see
+    `policy.Correctable`): it costs the run nothing."""
+    from yaaf.server.policy import Correctable
+
+    return Correctable(message, status_code=status)
+
+
 def _plugin(session: Session, project: Project):
     found = primitives.plugin_of(session, project)
     if found is None:
@@ -69,7 +77,7 @@ def agent_file(session: Session, project: Project, name: str) -> dict:
     version, m = _plugin(session, project)
     rel = m.agent_files.get(name)
     if rel is None:
-        raise _refusal(f"{name!r} is not one of this plugin's files "
+        raise _correctable(f"{name!r} is not one of this plugin's files "
                        f"({', '.join(sorted(m.agent_files)) or 'it has none'})", 404)
     path = Path(version.root) / rel
     return {"name": name, "filename": Path(rel).name,
@@ -111,7 +119,7 @@ def run_action(session: Session, project: Project, agent, run_id: str | None,
     version, m = _plugin(session, project)
     action = next((a for a in m.data_actions if a.name == name), None)
     if action is None:
-        raise _refusal(f"{name!r} is not one of this plugin's actions "
+        raise _correctable(f"{name!r} is not one of this plugin's actions "
                        f"({', '.join(a.name for a in m.data_actions) or 'it has none'})", 404)
     ctx = primitives.snapshot(session, project, version, m)
     cb = primitives.callbacks(session, project)

@@ -42,7 +42,7 @@ from yaaf.core.models import (
     utcnow,
 )
 from yaaf.server import github, policy
-from yaaf.server.policy import Refusal
+from yaaf.server.policy import Correctable, Refusal
 
 log = logging.getLogger(__name__)
 
@@ -101,7 +101,7 @@ def open_change(session: Session, project: Project, agent: Agent, *, task_id: st
     repo = _repo(project)
     task = session.get(Task, task_id)
     if task is None or task.project_id != project.id:
-        raise Refusal("Unknown task.", status_code=404)
+        raise Correctable("Unknown task.", status_code=404)
     if task.status != TaskStatus.CLAIMED or task.claimed_by_agent_id != agent.id:
         raise Refusal(
             "A change is opened by the seat holding its task, while it holds it. Claim "
@@ -113,7 +113,7 @@ def open_change(session: Session, project: Project, agent: Agent, *, task_id: st
     base = _default_branch(project)
     branch = branch.strip()
     if not branch or branch == base or branch.startswith("refs/"):
-        raise Refusal(
+        raise Correctable(
             f"Push your work to a branch of its own and name that branch. {base!r} is "
             "the one branch only the platform moves.", status_code=422)
     already = session.execute(
@@ -549,10 +549,10 @@ def review(session: Session, project: Project, change: Change, agent: Agent, *,
         raise Refusal("GitHub has not reported this change's head commit yet, so there "
                       "is nothing definite to sign.", status_code=409)
     if verdict not in ("sign", "return"):
-        raise Refusal("verdict is 'sign' or 'return'.", status_code=422)
+        raise Correctable("verdict is 'sign' or 'return'.", status_code=422)
     note = note.strip()
     if len(note) < 10:
-        raise Refusal("Say what you read and what you found; a verdict without a reason "
+        raise Correctable("Say what you read and what you found; a verdict without a reason "
                       "teaches the author nothing and cannot be audited.", status_code=422)
     if verdict == "sign" and change.review_verdict == "returned" \
             and change.reviewed_sha == change.head_sha and change.reviewer_agent_id != agent.id:
@@ -574,17 +574,17 @@ def review(session: Session, project: Project, change: Change, agent: Agent, *,
         change.review_verdict = "signed"
         reason = (allow_weaker_tests or "").strip()
         if reason and len(reason) < 20:
-            raise Refusal("Accepting weaker tests needs a real reason — what the removed "
+            raise Correctable("Accepting weaker tests needs a real reason — what the removed "
                           "assertions checked, and why that no longer matters.",
                           status_code=422)
         ci_reason = (allow_ci_change or "").strip()
         if ci_reason and len(ci_reason) < 20:
-            raise Refusal("Accepting a CI change needs a real reason: what changed in how "
+            raise Correctable("Accepting a CI change needs a real reason: what changed in how "
                           "changes are judged, and why it is still a fair judge.",
                           status_code=422)
         health_reason = (allow_worse_health or "").strip()
         if health_reason and len(health_reason) < 20:
-            raise Refusal("Accepting harder-to-maintain code needs a real reason: why the "
+            raise Correctable("Accepting harder-to-maintain code needs a real reason: why the "
                           "complexity is inherent here, not convenient.", status_code=422)
         change.waivers = {"sha": change.head_sha, "by": agent.id,
                           "ci_config": ci_reason or None,

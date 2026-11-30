@@ -99,6 +99,39 @@ class Refusal(Exception):
         self.status_code = status_code
 
 
+class Correctable(Refusal):
+    """Not "no" but "not like that": a name the platform could not find, a field
+    in the wrong shape, words that miss a bar the next draft can meet. Some
+    form of this same request succeeds, and the message says which.
+
+    It does not count against the run's refusal cap. The cap exists to stop an
+    agent pushing against a wall — "only the CEO may", "the ceiling is full",
+    "the chairman owns this order" — where rephrasing is the failure. Here
+    rephrasing is the fix, and counting it ended runs for being corrected: in
+    the thirty days before this class existed, 20 of 23 runs ended for
+    refusals died on a call like this, and one of them left its project with
+    no work run for hours because it named a requirement "R-01" — the key the
+    platform had just handed it — where the route wanted the internal id. The
+    framework's own validation (a missing field, a wrong type) never counted;
+    this is the same mistake caught by hand, and it now costs the same.
+
+    The test for a new refusal: is there a version of this request that
+    succeeds right now? Then it is Correctable. If the answer is no whatever
+    the agent writes — who it is, what the project allows, what state the
+    work is in — it is a Refusal, and it counts.
+
+    A run that loops on corrections is still stopped, by a separate and much
+    higher backstop (`yaaf.server.app.CORRECTION_CEILING`)."""
+
+
+def counted(exc: Refusal) -> bool:
+    """Does this refusal spend one of the run's allowed refusals? Not when the
+    agent can fix it by asking differently, and not when the fault is the
+    platform's own (a 5xx: GitHub down, a plugin that could not answer) — an
+    agent cut off for our outage learns nothing and loses its run."""
+    return not isinstance(exc, Correctable) and exc.status_code < 500
+
+
 # ── org derivations ─────────────────────────────────────────────────────────────
 
 
@@ -305,13 +338,13 @@ def validate_success_test(cons: ConstitutionDoc, success_test: dict) -> None:
     if kind == SuccessTestKind.COMMAND:
         command = (success_test.get("command") or "").strip()
         if len(command) < cons.min_success_test_len:
-            raise Refusal(
+            raise Correctable(
                 "success_test.command is too short to be a real check. Give the exact "
                 "command the platform should run, e.g. "
                 '{"type": "command", "command": "curl -sf https://example.com/health"}.'
             )
         if (verb := _REMOTE_GIT.search(command)) is not None:
-            raise Refusal(
+            raise Correctable(
                 f"This test runs `git {verb.group(1)}`, and checks run with no GitHub "
                 "key, so it can never pass. The platform already puts the code in place "
                 "before it runs a test: a requirement's test runs on a fresh checkout of "
@@ -320,7 +353,7 @@ def validate_success_test(cons: ConstitutionDoc, success_test: dict) -> None:
     elif kind == SuccessTestKind.OBSERVABLE:
         target = (success_test.get("target") or "").strip()
         if len(target) < cons.min_success_test_len:
-            raise Refusal(
+            raise Correctable(
                 "success_test.target must name a checkable artifact, URL, or metric — "
                 "not a sentiment. 'The report looks good' is not a test; "
                 "'https://example.com/report.pdf exists and contains a Q3 revenue table' is."
@@ -330,7 +363,7 @@ def validate_success_test(cons: ConstitutionDoc, success_test: dict) -> None:
 
         metrics.validate_metric_test(success_test)
     else:
-        raise Refusal(
+        raise Correctable(
             'success_test must be {"type": "command", "command": ...} (platform-executed), '
             '{"type": "observable", "target": ...} (spot-audited), or '
             '{"type": "metric", "source": ..., "direction": ..., "target": ...} '
@@ -541,7 +574,7 @@ def check_task_create(
 ) -> None:
     require_project_running(project)
     if success_test.get("type") == SuccessTestKind.METRIC:
-        raise Refusal(
+        raise Correctable(
             "A metric belongs on a requirement, not a task. A task's check runs when "
             "the work closes; a metric is read on a schedule and may not move for "
             "weeks, so a task carrying one could never be completed. Propose the "
@@ -572,7 +605,7 @@ def check_task_create(
                 status_code=409,
             )
         if requirement is None:
-            raise Refusal(
+            raise Correctable(
                 "Every task must serve a requirement. Name the one this makes true with "
                 "requirement_id — if none of them do, either this work is not needed or "
                 "the plan is missing something, and both of those are worth saying out "
@@ -604,12 +637,12 @@ def check_task_create(
 
     team = session.get(Team, team_id)
     if team is None or team.project_id != project.id:
-        raise Refusal("Unknown team for this project.", status_code=404)
+        raise Correctable("Unknown team for this project.", status_code=404)
 
     if hypothesis_id is not None:
         hypothesis = session.get(Hypothesis, hypothesis_id)
         if hypothesis is None or hypothesis.project_id != project.id:
-            raise Refusal("Unknown hypothesis.", status_code=404)
+            raise Correctable("Unknown hypothesis.", status_code=404)
         if hypothesis.status != HypothesisStatus.ACTIVE:
             raise Refusal(
                 f"Hypothesis {hypothesis_id} is {hypothesis.status}. Work may not be created "
@@ -874,7 +907,7 @@ def check_task_complete(
     if task.claimed_by_agent_id != agent.id:
         raise Refusal("Only the claimant completes a task.", status_code=403)
     if len((evidence or "").strip()) < 10:
-        raise Refusal(
+        raise Correctable(
             "Completion requires observed evidence: what you ran or looked at and what you "
             "actually saw. 'Done' is not evidence. Quote the output."
         )
@@ -1052,7 +1085,7 @@ def check_search_record(
     if all(any(pattern.search(said) for pattern in group)
            for group in _SEARCH_RECORD_PATTERNS):
         return
-    raise Refusal(
+    raise Correctable(
         "This task produces evidence, and its completion carries no search record. "
         "Say what you went looking for, where you looked, and what came back EMPTY "
         "— the last one is the half that does the work. A question you could not "
@@ -1335,9 +1368,9 @@ def check_requirement_edge(
     session: Session, project: Project, source: Requirement, target: Requirement
 ) -> None:
     if source.project_id != project.id or target.project_id != project.id:
-        raise Refusal("Both requirements must belong to this project.", status_code=404)
+        raise Correctable("Both requirements must belong to this project.", status_code=404)
     if source.id == target.id:
-        raise Refusal(
+        raise Correctable(
             f"{source.key} cannot depend on itself.", status_code=422
         )
     existing = session.execute(
@@ -2744,7 +2777,7 @@ def check_plain_to_chairman(
             action="boardroom.plain_override", entity="agent", entity_id=agent.id,
             detail={"run_id": run.id, "problems": found[:5]}))
         return
-    raise Refusal(plain.refusal_text(found))
+    raise Correctable(plain.refusal_text(found))
 
 
 def check_plain_parts(parts: dict[str, str | None]) -> None:
@@ -2757,7 +2790,7 @@ def check_plain_parts(parts: dict[str, str | None]) -> None:
     found = [f"In `{name}`: {problem}" for name, text in parts.items() if text
              for problem in plain.problems(text, whole_message=False)]
     if found:
-        raise Refusal(plain.refusal_text(found))
+        raise Correctable(plain.refusal_text(found))
 
 
 def check_plain_message(name: str, text: str | None) -> None:
@@ -2767,7 +2800,7 @@ def check_plain_message(name: str, text: str | None) -> None:
 
     found = [f"In `{name}`: {problem}" for problem in plain.problems(text or "")]
     if found:
-        raise Refusal(plain.refusal_text(found))
+        raise Correctable(plain.refusal_text(found))
 
 
 def obligation_unmet(session: Session, project: Project, agent: Agent,
@@ -2799,7 +2832,7 @@ def _check_report_override(
     session: Session, project: Project, agent: Agent, override: str
 ) -> None:
     if override == "question":
-        raise Refusal(
+        raise Correctable(
             "Asking is no longer an override. It used to be one, and it bought nothing: a "
             "question that got past the cadence was still only a message, so a project "
             "could sit waiting on an answer the chairman did not know he owed, on a desk "
@@ -2808,7 +2841,7 @@ def _check_report_override(
             "a message cannot: when you stop waiting, and what you do then. It does not "
             "block you; keep working while you wait.")
     if override not in REPORT_OVERRIDES:
-        raise Refusal(
+        raise Correctable(
             f"'{override}' is not a break-glass reason. The cadence breaks for exactly "
             f"these: {', '.join(REPORT_OVERRIDES)}. A question is not one of them — that "
             "is ask_chairman, and it is not a status.")
@@ -3027,7 +3060,7 @@ def check_roles_exist(session: Session, slugs: list[str]) -> None:
     ).scalars())
     missing = sorted(set(slugs) - known)
     if missing:
-        raise Refusal(
+        raise Correctable(
             f"No such role(s): {', '.join(missing)}. A grant to a role that does "
             "not exist grants nothing — check the roster and use exact slugs.",
             status_code=422,
@@ -3075,7 +3108,7 @@ def check_roles_on_project(session: Session, project_id: str, slugs: list[str]) 
     if not strangers:
         return
     roster = ", ".join(sorted(employed)) or "nobody yet — this project has no teams"
-    raise Refusal(
+    raise Correctable(
         f"No role on this project called {', '.join(repr(s) for s in strangers)}. "
         f"This project employs: {roster}. A grant to a role nobody here has "
         "reaches no one, so it is refused rather than stored.",
@@ -3302,17 +3335,17 @@ def _check_action_shape(action: dict, allowed: dict[str, tuple[str, ...]],
                         what: str, tail: str) -> None:
     kind = action.get("kind")
     if kind not in allowed:
-        raise Refusal(
+        raise Correctable(
             f"'{kind}' is not {what}. The verbs are: "
             f"{', '.join(sorted(allowed))}. {tail}",
             status_code=422,
         )
     if not action.get("requirement_key"):
-        raise Refusal("A scope action names the requirement by key (e.g. R-07).",
+        raise Correctable("A scope action names the requirement by key (e.g. R-07).",
                       status_code=422)
     missing = [f for f in allowed[kind] if action.get(f) in (None, "")]
     if missing:
-        raise Refusal(f"The {kind} action needs {', '.join(missing)}.", status_code=422)
+        raise Correctable(f"The {kind} action needs {', '.join(missing)}.", status_code=422)
     _coerce_action_fields(action)
 
 
@@ -3326,18 +3359,18 @@ def _coerce_action_fields(action: dict) -> None:
         value = action.get(name)
         if value in (None, ""):
             if required:
-                raise Refusal(f"'{name}' is required here.", status_code=422)
+                raise Correctable(f"'{name}' is required here.", status_code=422)
             return
         if isinstance(value, bool) or not isinstance(value, (int, str)):
-            raise Refusal(f"'{name}' must be a whole number, got {value!r}.",
+            raise Correctable(f"'{name}' must be a whole number, got {value!r}.",
                           status_code=422)
         try:
             number = int(value)
         except (TypeError, ValueError):
-            raise Refusal(f"'{name}' must be a whole number, got {value!r}.",
+            raise Correctable(f"'{name}' must be a whole number, got {value!r}.",
                           status_code=422) from None
         if not lo <= number <= hi:
-            raise Refusal(f"'{name}' must be between {lo} and {hi}, got {number}. "
+            raise Correctable(f"'{name}' must be between {lo} and {hi}, got {number}. "
                           "Stage 0 is R-00's, the plan gate's, and nobody else's.",
                           status_code=422)
         action[name] = number
@@ -3350,10 +3383,10 @@ def _coerce_action_fields(action: dict) -> None:
     if kind == "reword":
         statement = action.get("statement")
         if not isinstance(statement, str) or not 10 <= len(statement.strip()) <= 2000:
-            raise Refusal("'statement' must be 10-2000 characters.", status_code=422)
+            raise Correctable("'statement' must be 10-2000 characters.", status_code=422)
         action["statement"] = statement.strip()
     if kind == "verdict" and not isinstance(action.get("ok"), bool):
-        raise Refusal("'ok' must be true or false.", status_code=422)
+        raise Correctable("'ok' must be true or false.", status_code=422)
 
 
 def check_directive_scope(session: Session, cited: Message, changes: dict) -> None:
@@ -3371,7 +3404,7 @@ def check_directive_scope(session: Session, cited: Message, changes: dict) -> No
     being undone.
     """
     if not changes:
-        raise Refusal("A directive has to change something.")
+        raise Correctable("A directive has to change something.")
     rest = sorted(set(changes) - DIRECTIVE_FIELDS)
     if not rest:
         return
@@ -3443,7 +3476,7 @@ def check_directive_citation(
     standing rule."""
     message = session.get(Message, message_id)
     if message is None or message.project_id != project.id:
-        raise Refusal(f"No message {message_id} in this project to cite.", status_code=404)
+        raise Correctable(f"No message {message_id} in this project to cite.", status_code=404)
     channel = session.get(Channel, message.channel_id)
     if channel is None or channel.kind != ChannelKind.BOARDROOM:
         raise Refusal(
@@ -3614,7 +3647,7 @@ def check_memory_add(
         if agent.team_id is None or team_id != agent.team_id:
             raise Refusal("Team-scope memory belongs to your own team only.", status_code=403)
     else:
-        raise Refusal("scope must be 'project' or 'team'.")
+        raise Correctable("scope must be 'project' or 'team'.")
 
     cap = memory_cap_for(cons, scope)
     live = live_memory_count(session, scope, agent.project_id, team_id)
@@ -3677,12 +3710,12 @@ def check_evidence_add(
 ) -> None:
     require_project_running(project)
     if kind == EvidenceKind.EXTERNAL and not (source_url or "").strip():
-        raise Refusal(
+        raise Correctable(
             "External evidence needs a source_url the platform can fetch and verify. "
             "Evidence nobody can check is opinion."
         )
     if kind not in (EvidenceKind.EXTERNAL, EvidenceKind.INTERNAL):
-        raise Refusal("kind must be 'external' or 'internal'.")
+        raise Correctable("kind must be 'external' or 'internal'.")
     # task_id used to be an un-FK'd string that ceo_judgment joined on: paste
     # any id and you inflate your own score, omit it and you suppress it. Now
     # a given id must be a real task of THIS project, and in the modes where
@@ -3691,14 +3724,14 @@ def check_evidence_add(
     if task_id is not None:
         task = session.get(Task, task_id)
         if task is None or task.project_id != project.id:
-            raise Refusal(
+            raise Correctable(
                 f"task_id {task_id!r} is not a task of this project. Evidence joins the "
                 "record through the work that produced it; a made-up id would credit "
                 "work that never happened.",
                 status_code=404,
             )
     elif requires_requirements(project):
-        raise Refusal(
+        raise Correctable(
             "Evidence needs task_id: the task this observation came from. In this "
             "project mode all work is tasks, so evidence that names none is not "
             "attributable to anything — and unattributable evidence is how a "

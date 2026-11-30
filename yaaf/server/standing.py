@@ -62,23 +62,23 @@ _HHMM = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
 
 def validate(acceptance_test: dict | None, recurrence: str) -> None:
     """`due_daily_at` is a standing command test's deadline. Raises Refusal."""
-    from yaaf.server.policy import Refusal
+    from yaaf.server.policy import Correctable
 
     at = (acceptance_test or {}).get("due_daily_at")
     if at is None:
         return
     if recurrence != Recurrence.STANDING:
-        raise Refusal(
+        raise Correctable(
             "due_daily_at belongs on a standing requirement: it is the deadline of "
             "something owed every day. A thing that becomes true once is judged when "
             "its work closes.", status_code=422)
     if (acceptance_test or {}).get("type") != SuccessTestKind.COMMAND:
-        raise Refusal(
+        raise Correctable(
             "due_daily_at needs a command test: the platform runs the check itself "
             "after every deadline, and only a command is something it can run.",
             status_code=422)
     if not isinstance(at, str) or not _HHMM.match(at):
-        raise Refusal(
+        raise Correctable(
             'due_daily_at is the daily deadline as "HH:MM" on a 24-hour clock, in the '
             'project\'s timezone — e.g. "08:00".', status_code=422)
 

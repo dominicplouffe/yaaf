@@ -56,7 +56,7 @@ from yaaf.core.models import (
     ToolPermission,
     utcnow,
 )
-from yaaf.server.policy import Refusal
+from yaaf.server.policy import Correctable, Refusal
 
 log = logging.getLogger("yaaf.datasource")
 
@@ -593,7 +593,7 @@ def granted_entry(session: Session, project: Project, agent: Agent, name: str) -
     if entry is None:
         known = ", ".join(sorted(e.get("name", "?") for e in
                                  (project.integrations or {}).get("mcp_servers", []) or []))
-        raise Refusal(f"{name!r} is not one of this project's data sources"
+        raise Correctable(f"{name!r} is not one of this project's data sources"
                       f"{f' (it has: {known})' if known else ''}.", status_code=404)
     if agent_role_slug(session, agent) not in (entry.get("roles") or []):
         raise Refusal(
@@ -682,7 +682,7 @@ def decide(session: Session, project: Project, agent: Agent, source: str,
         rows = {r.name: r for r in discover(session, project, entry)}
     row = rows.get(tool)
     if row is None or row.gone_at is not None:
-        raise Refusal(deny_message(source, tool, None, agent.kind == AgentKind.CEO),
+        raise Correctable(deny_message(source, tool, None, agent.kind == AgentKind.CEO),
                       status_code=404)
     if row.permission != ToolPermission.ALLOW:
         raise Refusal(deny_message(source, tool, row, agent.kind == AgentKind.CEO,

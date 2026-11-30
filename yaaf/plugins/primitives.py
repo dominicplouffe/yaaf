@@ -79,6 +79,14 @@ def _refusal(message: str, status: int = 422):
     return Refusal(message, status_code=status)
 
 
+def _correctable(message: str, status: int = 422):
+    """A refusal some other form of the same call gets past (see
+    `policy.Correctable`): it costs the run nothing."""
+    from yaaf.server.policy import Correctable
+
+    return Correctable(message, status_code=status)
+
+
 # ── which plugin a project runs ────────────────────────────────────────────────
 
 
@@ -301,7 +309,7 @@ def _render(session: Session, project: Project, version: PluginVersion, manifest
                  callbacks(session, project))
     if pages is None:
         raise _refusal(H.UNAVAILABLE + " (its pages could not be rendered, so nothing was "
-                       "stored)")
+                       "stored)", 503)
     return list(pages)
 
 
@@ -310,8 +318,12 @@ def _gate_artifact(session, project, version, manifest, *, agent_id, run_id, fil
     verdict = _ask(version, api_hooks.HookKey("check_artifact", filename),
                    [ctx, T.Upload(filename, data, agent_id, run_id)],
                    callbacks(session, project))
+    if isinstance(verdict, T.Refuse) and verdict.problems == [H.UNAVAILABLE]:
+        # The plugin did not answer, so nothing was judged: our outage, and
+        # the same upload succeeds once it is back.
+        raise _refusal(f"{filename} was not stored: {H.UNAVAILABLE}.", 503)
     if isinstance(verdict, T.Refuse):
-        raise _refusal(f"{filename} was not accepted ({len(verdict.problems)} problem"
+        raise _correctable(f"{filename} was not accepted ({len(verdict.problems)} problem"
                        f"{'s' if len(verdict.problems) != 1 else ''}): "
                        + " · ".join(verdict.problems) + ". Nothing was stored.")
     stored = verdict.data if verdict.data is not None else data
@@ -392,12 +404,12 @@ def _gate_review(session, project, version, manifest, *, agent_id, run_id, data)
     review_spec = manifest.review
     doc, problems = _envelope(data)
     if doc is None:
-        raise _refusal(f"{review_spec.artifact} was not accepted: " + " · ".join(problems))
+        raise _correctable(f"{review_spec.artifact} was not accepted: " + " · ".join(problems))
     subject = _latest(session, project.id, review_spec.of)
     if subject is None:
         raise _refusal(f"there is no {review_spec.of} to review yet", 409)
     if doc["subject_sha256"] != subject.sha256:
-        raise _refusal(f"subject_sha256 must be the sha256 of the latest {review_spec.of} "
+        raise _correctable(f"subject_sha256 must be the sha256 of the latest {review_spec.of} "
                        f"(v{subject.version}); a review is of one version, and this names "
                        "another", 409)
     if agent_id is None:
@@ -432,8 +444,10 @@ def _gate_review(session, project, version, manifest, *, agent_id, run_id, data)
                                         subject_sha256=subject.sha256),
                     T.ArtifactBody(meta, subject_data, load_bearing)],
                    callbacks(session, project))
+    if isinstance(verdict, T.Refuse) and verdict.problems == [H.UNAVAILABLE]:
+        raise _refusal(f"{review_spec.artifact} was not stored: {H.UNAVAILABLE}.", 503)
     if isinstance(verdict, T.Refuse):
-        raise _refusal(f"{review_spec.artifact} was not accepted: "
+        raise _correctable(f"{review_spec.artifact} was not accepted: "
                        + " · ".join(verdict.problems))
     passed = doc["verdict"] == "pass"
     pages = _render(session, project, version, manifest, meta, subject_data, load_bearing,

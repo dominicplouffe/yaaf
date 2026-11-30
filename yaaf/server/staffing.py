@@ -58,7 +58,7 @@ from yaaf.core.models import (
     utcnow,
 )
 from yaaf.server import policy
-from yaaf.server.policy import Refusal
+from yaaf.server.policy import Correctable, Refusal
 from yaaf.server.rows import chairman_time
 
 #: Seats whose job is to read somebody else's work and disagree with it. Same
@@ -195,11 +195,11 @@ def check_stand_down(session: Session, project: Project, team: Team, *,
 def check_condition(condition: dict) -> dict:
     """Validate a declared stand-down condition, or refuse it in plain words."""
     if not isinstance(condition, dict):
-        raise Refusal("A stand-down condition is an object, not a sentence.",
+        raise Correctable("A stand-down condition is an object, not a sentence.",
                       status_code=422)
     kind = condition.get("kind")
     if kind not in CONDITION_KINDS:
-        raise Refusal(
+        raise Correctable(
             f"{kind!r} is not a stand-down condition. Use "
             '{"kind": "requirement_met", "keys": ["R-03"]} — the seat stops when '
             'those requirements are all met — or {"kind": "stage_cleared", '
@@ -211,12 +211,12 @@ def check_condition(condition: dict) -> dict:
     if kind == "requirement_met":
         keys = condition.get("keys")
         if not isinstance(keys, list) or not keys or not all(isinstance(k, str) for k in keys):
-            raise Refusal("`keys` is a non-empty list of requirement keys, e.g. "
+            raise Correctable("`keys` is a non-empty list of requirement keys, e.g. "
                           '["R-03", "R-04"].', status_code=422)
         return {"kind": kind, "keys": [k.strip().upper() for k in keys]}
     stage = condition.get("stage")
     if not isinstance(stage, int) or stage < 1:
-        raise Refusal("`stage` is the stage number this seat works through, 1 or more.",
+        raise Correctable("`stage` is the stage number this seat works through, 1 or more.",
                       status_code=422)
     return {"kind": kind, "stage": stage}
 

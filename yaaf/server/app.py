@@ -23,7 +23,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 from yaaf.core.constitution import effective
 from yaaf.core.db import db_session
 from yaaf.core.models import Run, RunKind, utcnow
-from yaaf.server.policy import Refusal
+from yaaf.server.policy import Refusal, counted
 
 log = logging.getLogger("yaaf.api")
 
@@ -39,19 +39,34 @@ _CHAT_REFUSALS: dict[str, list[float]] = {}
 CHAT_REFUSAL_WINDOW_S = 3600.0
 
 
+#: Corrections (`policy.Correctable`, and the platform's own 5xx) per run,
+#: inside the same trailing window. They spend nothing, so something else must
+#: stop a run that corrects the same call forever: this ceiling, set far above
+#: the refusal cap because each one is the agent doing what it was told. Held
+#: in the process for the reasons `_CHAT_REFUSALS` is.
+_CORRECTIONS: dict[str, list[float]] = {}
+CORRECTION_CEILING = 20
+
+
+def _recent(store: dict[str, list[float]], run_id: str) -> int:
+    """Hits for this run inside the trailing window, counting the one being
+    handled now."""
+    now = time.monotonic()
+    hits = [t for t in store.get(run_id, []) if now - t < CHAT_REFUSAL_WINDOW_S]
+    hits.append(now)
+    store[run_id] = hits
+    # Runs end; their windows should not outlive the process for them.
+    if len(store) > 256:
+        for stale in [k for k, v in store.items()
+                      if not v or now - v[-1] > CHAT_REFUSAL_WINDOW_S]:
+            store.pop(stale, None)
+    return len(hits)
+
+
 def _recent_refusals(run_id: str) -> int:
     """Refusals this chat session has hit inside the trailing window, counting
     the one being handled now."""
-    now = time.monotonic()
-    hits = [t for t in _CHAT_REFUSALS.get(run_id, []) if now - t < CHAT_REFUSAL_WINDOW_S]
-    hits.append(now)
-    _CHAT_REFUSALS[run_id] = hits
-    # Sessions end; their windows should not outlive the process for them.
-    if len(_CHAT_REFUSALS) > 256:
-        for stale in [k for k, v in _CHAT_REFUSALS.items()
-                      if not v or now - v[-1] > CHAT_REFUSAL_WINDOW_S]:
-            _CHAT_REFUSALS.pop(stale, None)
-    return len(hits)
+    return _recent(_CHAT_REFUSALS, run_id)
 
 
 def count_refusal(run_id: str | None, exc: Refusal, method: str, path: str) -> int | None:
@@ -62,13 +77,17 @@ def count_refusal(run_id: str | None, exc: Refusal, method: str, path: str) -> i
     answer a refusal in its own protocol rather than as an HTTP error — the
     data source gateway answers MCP clients, which read a JSON-RPC result, not a
     403 — and a refusal answered that way must cost exactly what a 403 costs,
-    or a denied tool becomes a free thing to retry."""
+    or a denied tool becomes a free thing to retry.
+
+    A correction (`policy.counted` is False) is recorded the same way — the
+    Runs page and the boardroom's redraft check both read `last_refusal` — but
+    spends nothing: `remaining` comes back as it stood, and only the far higher
+    `CORRECTION_CEILING` revokes."""
     remaining = None
     if run_id is not None:
         with db_session() as session:
             run = session.get(Run, run_id)
             if run is not None:
-                run.refusal_count += 1
                 run.last_refusal = exc.message[:500]
                 run.last_refusal_route = path[:200]
                 run.last_refusal_at = utcnow()
@@ -77,6 +96,24 @@ def count_refusal(run_id: str | None, exc: Refusal, method: str, path: str) -> i
                     cap = effective(session, run.project_id).refusal_cap_per_run
                 except LookupError:
                     cap = 5
+                if not counted(exc):
+                    if _recent(_CORRECTIONS, run.id) >= CORRECTION_CEILING:
+                        # The loop itself is the wall: this one call counts,
+                        # so the run ends as refused rather than as killed —
+                        # nobody pressed a kill switch.
+                        run.refusal_count += 1
+                        run.token_revoked = True
+                        remaining = 0
+                    elif run.kind == RunKind.CHAT_SESSION:
+                        live = [t for t in _CHAT_REFUSALS.get(run.id, [])
+                                if time.monotonic() - t < CHAT_REFUSAL_WINDOW_S]
+                        remaining = max(0, cap - len(live))
+                    else:
+                        remaining = max(0, cap - run.refusal_count)
+                    log.warning("correction %s on %s %s (run=%s, not counted): %s",
+                                exc.status_code, method, path, run_id, exc.message)
+                    return remaining
+                run.refusal_count += 1
                 # The cap is "refusals this run", and a chat session is one
                 # run row that lives for days. Counted over a lifetime it
                 # meant five mistakes spread across a week revoked the
@@ -104,6 +141,18 @@ def count_refusal(run_id: str | None, exc: Refusal, method: str, path: str) -> i
 
 
 def refusal_text(exc: Refusal, remaining: int | None) -> str:
+    if not counted(exc):
+        if remaining == 0:
+            return exc.message + (
+                " [Your run token has been revoked: this run kept making calls the "
+                "platform could not take, long past the point of fixing them one at "
+                "a time. End the run and say in your summary what you were trying "
+                "to do; the next run starts clean.]")
+        if exc.status_code >= 500:
+            return exc.message + (" [The platform's fault, not yours: not counted "
+                                  "against this run. Carry on with other work.]")
+        return exc.message + (" [Not counted against this run: correct the call "
+                              "and make it again.]")
     if remaining == 0:
         return exc.message + (
             " [Your run token has been revoked: too many refused calls this run. "

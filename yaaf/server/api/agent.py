@@ -94,7 +94,7 @@ from yaaf.server.notify import (
     inbox_url,
     project_link,
 )
-from yaaf.server.policy import Refusal
+from yaaf.server.policy import Correctable, Refusal
 from yaaf.server.rows import approval_row, approval_undo, chairman_time
 
 
@@ -307,7 +307,7 @@ def activity_rollup(since: str = "today", until: str | None = None,
     try:
         start, end, label = activity.resolve_window(cons.timezone, since, until)
     except activity.WindowError as exc:
-        raise Refusal(str(exc), status_code=422) from exc
+        raise Correctable(str(exc), status_code=422) from exc
 
     if ctx.agent.kind == AgentKind.CEO:
         visible = None
@@ -345,7 +345,7 @@ def create_task(
     if body.requirement_id is not None:
         requirement = session.get(Requirement, body.requirement_id)
         if requirement is None or requirement.project_id != ctx.project.id:
-            raise Refusal("Unknown requirement.", status_code=404)
+            raise Correctable("Unknown requirement.", status_code=404)
     # A subtask inherits what its parent is for: a lead decomposing work cannot
     # quietly point half of it at something else.
     result_for = body.result_for
@@ -373,12 +373,12 @@ def create_task(
     )
     if body.parent_task_id is not None:
         if body.assignee_agent_id is None:
-            raise Refusal("A subtask is an assignment: set assignee_agent_id.")
+            raise Correctable("A subtask is an assignment: set assignee_agent_id.")
         assignees = {a.id for a in policy.team_agents(session, body.team_id)}
         if body.assignee_agent_id not in assignees:
-            raise Refusal("Assignee must be a member of the team.", status_code=422)
+            raise Correctable("Assignee must be a member of the team.", status_code=422)
     elif body.assignee_agent_id is not None:
-        raise Refusal(
+        raise Correctable(
             "Team tasks are not assigned to individuals — the team's lead claims them and "
             "decides who does what (including decomposing into assignments). Drop "
             "assignee_agent_id."
@@ -420,7 +420,7 @@ def claim_task(
 ) -> dict:
     task = session.get(Task, task_id)
     if task is None or task.project_id != ctx.project.id:
-        raise Refusal("Unknown task.", status_code=404)
+        raise Correctable("Unknown task.", status_code=404)
     policy.check_task_claim(session, ctx.project, ctx.agent, task)
     from_status = task.status
     task.status = TaskStatus.CLAIMED
@@ -445,7 +445,7 @@ def complete_task(
 ) -> dict:
     task = session.get(Task, task_id)
     if task is None or task.project_id != ctx.project.id:
-        raise Refusal("Unknown task.", status_code=404)
+        raise Correctable("Unknown task.", status_code=404)
     policy.check_task_complete(session, ctx.project, ctx.agent, task, body.evidence)
     from_status = task.status
     task.completion_evidence = body.evidence.strip()
@@ -550,7 +550,7 @@ def review_change(change_id: str, body: ChangeReview, ctx: RunContext = Depends(
 
     change = session.get(Change, change_id)
     if change is None or change.project_id != ctx.project.id:
-        raise Refusal("Unknown change.", status_code=404)
+        raise Correctable("Unknown change.", status_code=404)
     return changes.review(session, ctx.project, change, ctx.agent,
                           verdict=body.verdict, note=body.note,
                           allow_weaker_tests=body.allow_weaker_tests,
@@ -590,7 +590,7 @@ class EnvironmentSet(BaseModel):
         # Said in the handler's words rather than as a pattern, so the
         # surface's patterned fields stay alternations of literals.
         if value is not None and not re.match(r"^https?://", value):
-            raise Refusal("A health or page URL starts with http:// or https://.",
+            raise Correctable("A health or page URL starts with http:// or https://.",
                           status_code=422)
         return value
 
@@ -635,7 +635,7 @@ def incident_postmortem(incident_id: str, body: PostmortemIn,
                       "itself, not one desk's.", status_code=403)
     incident = session.get(Incident, incident_id)
     if incident is None or incident.project_id != ctx.project.id:
-        raise Refusal("Unknown incident.", status_code=404)
+        raise Correctable("Unknown incident.", status_code=404)
     releases.write_postmortem(session, ctx.project, incident, body.text)
     return releases.incident_view(incident)
 
@@ -680,9 +680,9 @@ def add_scenario(body: ScenarioAdd, ctx: RunContext = Depends(run_auth),
                       "builds cannot write the test it will be judged by.", status_code=403)
     requirement = session.get(Requirement, body.requirement_id)
     if requirement is None or requirement.project_id != ctx.project.id:
-        raise Refusal("Unknown requirement.", status_code=404)
+        raise Correctable("Unknown requirement.", status_code=404)
     if not changes.quotes_requirement(body.checks, requirement):
-        raise Refusal(
+        raise Correctable(
             f"Not filed: `checks` does not quote {requirement.key}. Quote the words of "
             f"{requirement.key} this scenario tests, from its statement or acceptance test. "
             f"If none fit, the scenario belongs to another requirement (the requirements "
@@ -727,7 +727,7 @@ def retire_scenario(scenario_id: str, body: ScenarioRetire,
                       "builds cannot remove the test it is judged by.", status_code=403)
     row = session.get(Scenario, scenario_id)
     if row is None or row.project_id != ctx.project.id:
-        raise Refusal("Unknown scenario.", status_code=404)
+        raise Correctable("Unknown scenario.", status_code=404)
     if row.retired_at is not None:
         return {"id": row.id, "retired": True, "note": "already retired"}
     row.retired_at = utcnow()
@@ -804,7 +804,7 @@ def review_task(
     """
     task = session.get(Task, task_id)
     if task is None or task.project_id != ctx.project.id:
-        raise Refusal("Unknown task.", status_code=404)
+        raise Correctable("Unknown task.", status_code=404)
     policy.check_task_review(session, ctx.project, ctx.agent, task)
     from_status = task.status
     note = body.notes.strip()
@@ -860,11 +860,11 @@ def _blocker(session: Session, project: Project, task: Task, body: TaskBlock) ->
     from yaaf.core.models import Change
 
     if body.waits_on_task and body.waits_on_change:
-        raise Refusal("Name one thing it waits on: a task or a change.", status_code=422)
+        raise Correctable("Name one thing it waits on: a task or a change.", status_code=422)
     if body.waits_on_task:
         other = session.get(Task, body.waits_on_task)
         if other is None or other.project_id != project.id or other.id == task.id:
-            raise Refusal("waits_on_task is not another task in this project.", 404)
+            raise Correctable("waits_on_task is not another task in this project.", 404)
         return {"task": other.id}
     if body.waits_on_change:
         ref = body.waits_on_change.strip().lstrip("#")
@@ -872,7 +872,7 @@ def _blocker(session: Session, project: Project, task: Task, body: TaskBlock) ->
             Change.project_id == project.id,
             Change.number == int(ref) if ref.isdigit() else Change.id == ref)).scalars().first()
         if change is None:
-            raise Refusal(f"No change {body.waits_on_change} in this project.", 404)
+            raise Correctable(f"No change {body.waits_on_change} in this project.", 404)
         return {"change": change.id}
     return None
 
@@ -886,7 +886,7 @@ def block_task(
 ) -> dict:
     task = session.get(Task, task_id)
     if task is None or task.project_id != ctx.project.id:
-        raise Refusal("Unknown task.", status_code=404)
+        raise Correctable("Unknown task.", status_code=404)
     if task.status != TaskStatus.CLAIMED or task.claimed_by_agent_id != ctx.agent.id:
         raise Refusal("Only the claimant blocks a task, and only a claimed one.", 409)
     blocked_on = _blocker(session, ctx.project, task, body)
@@ -940,7 +940,7 @@ def unblock_task(
     started with no history of what had been tried."""
     task = session.get(Task, task_id)
     if task is None or task.project_id != ctx.project.id:
-        raise Refusal("Unknown task.", status_code=404)
+        raise Correctable("Unknown task.", status_code=404)
     policy.check_task_kill(session, ctx.agent, task)
     if task.status != TaskStatus.BLOCKED:
         raise Refusal(f"Task {task.id} is {task.status}, not blocked.", status_code=409)
@@ -965,7 +965,7 @@ def kill_task(
 ) -> dict:
     task = session.get(Task, task_id)
     if task is None or task.project_id != ctx.project.id:
-        raise Refusal("Unknown task.", status_code=404)
+        raise Correctable("Unknown task.", status_code=404)
     policy.check_task_kill(session, ctx.agent, task)
     from_status = task.status
     task.status = TaskStatus.KILLED
@@ -1146,7 +1146,7 @@ def stand_down_team(team_id: str, body: StandDownIn,
 
     team = session.get(Team, team_id)
     if team is None or team.project_id != ctx.project.id:
-        raise Refusal("unknown team", status_code=404)
+        raise Correctable("unknown team", status_code=404)
     staffing.check_stand_down(session, ctx.project, team)
     outcome = staffing.stand_down(session, ctx.project, team, body.reason,
                                   actor=f"agent:{ctx.agent.id}")
@@ -1177,7 +1177,7 @@ def recall_team(team_id: str, body: StandDownIn,
 
     team = session.get(Team, team_id)
     if team is None or team.project_id != ctx.project.id:
-        raise Refusal("unknown team", status_code=404)
+        raise Correctable("unknown team", status_code=404)
     cons = effective(session, ctx.project.id)
     staffing.check_hire(session, ctx.project, cons)
     outcome = staffing.recall(session, ctx.project, team, body.reason,
@@ -1220,7 +1220,7 @@ def set_stand_down_condition(team_id: str, body: StandDownWhenIn,
 
     team = session.get(Team, team_id)
     if team is None or team.project_id != ctx.project.id:
-        raise Refusal("unknown team", status_code=404)
+        raise Correctable("unknown team", status_code=404)
     condition = staffing.check_condition(body.when) if body.when else None
     team.stand_down_when = condition
     session.add(AuditLog(
@@ -1355,7 +1355,7 @@ def post_message(
 ) -> dict:
     channel = session.get(Channel, body.channel_id)
     if channel is None:
-        raise Refusal("Unknown channel.", status_code=404)
+        raise Correctable("Unknown channel.", status_code=404)
     if channel.kind != ChannelKind.BOARDROOM:
         held = waits_for_his_word(session, ctx.run)
         if held is not None:
@@ -1366,7 +1366,7 @@ def post_message(
     try:
         thread_id = replies.root_of(session, ctx.project.id, channel.id, body.thread_id)
     except replies.ThreadError as e:
-        raise Refusal(str(e), status_code=422) from e
+        raise Correctable(str(e), status_code=422) from e
     filed_under = None
     if thread_id is None:
         if channel.kind == ChannelKind.BOARDROOM:
@@ -1447,7 +1447,7 @@ def file_directive(
         raise Refusal("Only the CEO files directives — nobody else speaks to the chairman.",
                       status_code=403)
     if (body.changes is None) == (body.action is None):
-        raise Refusal("A directive carries exactly one of `changes` (a cadence rule) or "
+        raise Correctable("A directive carries exactly one of `changes` (a cadence rule) or "
                       "`action` (a plan order).", status_code=422)
     if body.action is not None:
         return _file_scope_directive(body, ctx, session)
@@ -1463,7 +1463,7 @@ def file_directive(
             body.changes,
         )
     except Exception as exc:
-        raise Refusal(f"That is not a valid change to the constitution: {exc}") from exc
+        raise Correctable(f"That is not a valid change to the constitution: {exc}") from exc
     if not amendments:
         raise Refusal("That directive changes nothing — the rule already reads that way.")
     _audit_directive(session, ctx, cited, body.changes)
@@ -1479,6 +1479,20 @@ def file_directive(
     }
 
 
+def _requirement_ref(session: Session, project_id: str, ref: str) -> Requirement | None:
+    """A requirement named either way the platform names one: its key (R-01),
+    which is what every screen, brief and propose answer shows, or its id. A
+    route that took only the id refused the key it had just handed out."""
+    ref = (ref or "").strip()
+    row = session.get(Requirement, ref)
+    if row is None:
+        row = session.execute(
+            select(Requirement).where(Requirement.project_id == project_id,
+                                      Requirement.key == ref.upper())
+        ).scalar_one_or_none()
+    return row if row is not None and row.project_id == project_id else None
+
+
 def _requirement_by_key(session: Session, project_id: str, key: str) -> Requirement:
     row = session.execute(
         select(Requirement).where(
@@ -1486,7 +1500,7 @@ def _requirement_by_key(session: Session, project_id: str, key: str) -> Requirem
         )
     ).scalar_one_or_none()
     if row is None:
-        raise Refusal(f"No requirement {key} in this project.", status_code=404)
+        raise Correctable(f"No requirement {key} in this project.", status_code=404)
     return row
 
 
@@ -1868,7 +1882,7 @@ def memory_supersede(
 ) -> dict:
     old = session.get(Memory, memory_id)
     if old is None or old.project_id != ctx.project.id or old.superseded_at is not None:
-        raise Refusal("Unknown or already superseded memory.", status_code=404)
+        raise Correctable("Unknown or already superseded memory.", status_code=404)
     if not policy.memory_curator_ok(session, ctx.agent, old):
         raise Refusal(
             "Only the scope's curator supersedes memory: the CEO for project scope, the "
@@ -1914,7 +1928,7 @@ def memory_compact(
     and can be read back with ?include_superseded=true."""
     ids_wanted = list(dict.fromkeys(body.replaces))  # order-preserving dedup
     if len(ids_wanted) < 2:
-        raise Refusal(
+        raise Correctable(
             "Compaction folds two or more entries into one. To replace a single entry "
             "use memory_supersede; to drop one use memory_forget.",
         )
@@ -1931,17 +1945,17 @@ def memory_compact(
     found = {m.id: m for m in rows}
     missing = [mid for mid in ids_wanted if mid not in found]
     if missing:
-        raise Refusal(f"Unknown memory: {', '.join(missing)}.", status_code=404)
+        raise Correctable(f"Unknown memory: {', '.join(missing)}.", status_code=404)
     stale = [m.id for m in rows if m.superseded_at is not None]
     if stale:
-        raise Refusal(
+        raise Correctable(
             f"Already superseded: {', '.join(stale)}. "
             "Search again — another run may have curated since you read them.",
             status_code=404,
         )
     scopes = {(m.scope, m.team_id) for m in rows}
     if len(scopes) > 1:
-        raise Refusal(
+        raise Correctable(
             "Every entry in one compaction must share a scope — project memory and a "
             "team's memory are curated by different agents and capped separately.",
         )
@@ -1985,7 +1999,7 @@ def memory_forget(
 ) -> dict:
     old = session.get(Memory, memory_id)
     if old is None or old.project_id != ctx.project.id or old.superseded_at is not None:
-        raise Refusal("Unknown or already superseded memory.", status_code=404)
+        raise Correctable("Unknown or already superseded memory.", status_code=404)
     if not policy.memory_curator_ok(session, ctx.agent, old):
         raise Refusal("Only the scope's curator forgets memory.", status_code=403)
     old.superseded_at = utcnow()
@@ -2034,7 +2048,7 @@ def propose_requirement(
     cons = effective(session, ctx.project.id)
     policy.check_requirement_propose(cons, ctx.project, ctx.agent, body.acceptance_test)
     if policy.requires_requirements(ctx.project) and not body.est_runs:
-        raise Refusal(
+        raise Correctable(
             "This project plans before it builds, so a requirement needs est_runs: your "
             "honest guess at how many runs it will take. It is checked against the budget "
             "now and against what the work actually costs later — a guess you stand "
@@ -2088,9 +2102,13 @@ def propose_requirement(
     policy.record_requirement_event(session, requirement, RequirementStatus.PROPOSED,
                                     f"agent:{ctx.agent.id}", from_status=None)
     for source_id in body.depends_on:
-        source = session.get(Requirement, source_id)
-        if source is None or source.project_id != ctx.project.id:
-            raise Refusal(f"Unknown requirement in depends_on: {source_id}", status_code=404)
+        source = _requirement_ref(session, ctx.project.id, source_id)
+        if source is None:
+            raise Correctable(
+                f"Unknown requirement in depends_on: {source_id}. Name one this project "
+                "already has, by key (R-01) or id. To link to one you have not filed "
+                "yet, file this one without it and add the link afterwards with "
+                "requirement_depends_on.", status_code=404)
         policy.check_requirement_edge(session, ctx.project, source, requirement)
         session.add(RequirementEdge(
             id=ids.new_id(ids.REQUIREMENT_EDGE),
@@ -2152,7 +2170,7 @@ def recheck_requirement(
     requirement = session.execute(select(Requirement).where(
         Requirement.project_id == ctx.project.id, Requirement.key == key)).scalar_one_or_none()
     if requirement is None:
-        raise Refusal(f"Unknown requirement {key}.", status_code=404)
+        raise Correctable(f"Unknown requirement {key}.", status_code=404)
     if requirement.status != RequirementStatus.IN_PROGRESS:
         raise Refusal(f"{key} is {requirement.status}. Only a requirement in progress is "
                       "re-checked: a met one is met, one in checking is being judged now, "
@@ -2201,10 +2219,12 @@ def add_requirement_edge(
 ) -> dict:
     if ctx.agent.kind != AgentKind.CEO:
         raise Refusal("Only the CEO sequences requirements.", status_code=403)
-    target = session.get(Requirement, body.requirement_id)
-    source = session.get(Requirement, body.depends_on_requirement_id)
+    target = _requirement_ref(session, ctx.project.id, body.requirement_id)
+    source = _requirement_ref(session, ctx.project.id, body.depends_on_requirement_id)
     if target is None or source is None:
-        raise Refusal("Unknown requirement.", status_code=404)
+        missing = body.requirement_id if target is None else body.depends_on_requirement_id
+        raise Correctable(f"No requirement {missing} in this project; name one by key "
+                          "(R-01) or id.", status_code=404)
     policy.check_requirement_edge(session, ctx.project, source, target)
     session.add(RequirementEdge(
         id=ids.new_id(ids.REQUIREMENT_EDGE),
@@ -2359,7 +2379,7 @@ def raise_flag(
         )
     flag = session.get(Flag, body.flag_id)
     if flag is None or flag.project_id != ctx.project.id:
-        raise Refusal("No such flag.", status_code=404)
+        raise Correctable("No such flag.", status_code=404)
     if flag.status != FlagStatus.OPEN:
         raise Refusal(
             f"That flag is already {flag.status}. One telling is enough.",
@@ -2373,7 +2393,7 @@ def raise_flag(
     ).scalars().first()
     if (message is None or boardroom is None or message.channel_id != boardroom.id
             or message.sender_agent_id != ctx.agent.id):
-        raise Refusal(
+        raise Correctable(
             "message_id must be a boardroom message you posted. The flag closes "
             "because the chairman was told; the message is the proof, and without it "
             "this verb would just be a way of marking bad news as handled.",
@@ -2438,7 +2458,7 @@ def overrun_account(
         )
     overrun = session.get(BudgetOverrun, body.overrun_id)
     if overrun is None or overrun.project_id != ctx.project.id:
-        raise Refusal("No such overrun on this project.", status_code=404)
+        raise Correctable("No such overrun on this project.", status_code=404)
     if overrun.ceo_account is not None:
         raise Refusal(
             "That overrun already has your account on it. If the picture has "
@@ -2525,7 +2545,7 @@ def set_cycle_goal(
     source = None
     if body.due_at is not None:
         if body.due_source_kind is None:
-            raise Refusal(
+            raise Correctable(
                 "A due date needs its provenance. You may record a deadline because a "
                 "deadline is a fact you discovered, not a date you wrote — and a fact "
                 "cites its source. Pass due_source_kind='data' with the URL you read "
@@ -2533,7 +2553,7 @@ def set_cycle_goal(
                 status_code=422,
             )
         if body.due_source_kind == "data" and not body.due_source_url:
-            raise Refusal(
+            raise Correctable(
                 "due_source_kind='data' means you read this date somewhere. Name the "
                 "URL, so the next cycle can check whether it moved.",
                 status_code=422,
@@ -2814,7 +2834,7 @@ def _check_last_plan(review: Review, body: ReviewReportIn) -> None:
     by_index = {p["item"]: p for p in prior_plan}
     if not prior_plan:
         if body.last_plan:
-            raise Refusal(
+            raise Correctable(
                 "`last_plan` names items, but the previous meeting recorded no plan. "
                 "Leave it empty this time; from the next meeting on it is required.",
                 status_code=422,
@@ -2823,7 +2843,7 @@ def _check_last_plan(review: Review, body: ReviewReportIn) -> None:
     covered = {o.item for o in body.last_plan}
     for p in prior_plan:
         if p["item"] not in covered:
-            raise Refusal(
+            raise Correctable(
                 f"`last_plan` says nothing about item {p['item']} ({p['what'][:80]!r}, "
                 f"serving {p['serves']}). Every item of what you said you would do last "
                 "meeting gets one line: done, partly, not_done or dropped, with a note.",
@@ -2832,7 +2852,7 @@ def _check_last_plan(review: Review, body: ReviewReportIn) -> None:
     for o in body.last_plan:
         p = by_index.get(o.item)
         if p is None:
-            raise Refusal(
+            raise Correctable(
                 f"`last_plan` names item {o.item}; the previous plan had "
                 f"{len(prior_plan)} item(s), numbered from 0.",
                 status_code=422,
@@ -2840,14 +2860,14 @@ def _check_last_plan(review: Review, body: ReviewReportIn) -> None:
         if o.outcome != "done":
             continue
         if p["kind"] == "requirement" and p["mark"] != "true":
-            raise Refusal(
+            raise Correctable(
                 f"You say item {o.item} is done; the platform holds {p['serves']} "
                 f"{p['mark']}. Done is never self-graded — a requirement is true when "
                 "the platform says so. Say partly or not_done, and what is left.",
                 status_code=422,
             )
         if p["kind"] == "cycle" and p["mark"] != "completed":
-            raise Refusal(
+            raise Correctable(
                 f"You say item {o.item} is done; the record says {p['says']}. "
                 "Say partly or not_done, and what carried.",
                 status_code=422,
@@ -2913,7 +2933,7 @@ def file_review_report(
             status_code=409,
         )
     if not body.next:
-        raise Refusal(
+        raise Correctable(
             "`next` is empty. A status report says what the next period will do, "
             "one item per line, each serving something open. If nothing is left to "
             "do, say so in `done` and name what settles the project.",
@@ -2927,7 +2947,7 @@ def file_review_report(
                 else "an open requirement, by key"
                 + (", or `cycle`" if shape.runs_on_cycles(ctx.project) else "")
             )
-            raise Refusal(
+            raise Correctable(
                 f"`next` item {item.what[:80]!r} serves {item.serves!r}, which is not "
                 f"something this project holds open. Each item must serve {what}"
                 + (f" — one of {', '.join(sorted(allowed.values()))}." if allowed
@@ -2935,7 +2955,7 @@ def file_review_report(
                 status_code=422,
             )
     if body.ask.kind == "change" and not body.ask.levers:
-        raise Refusal(
+        raise Correctable(
             "An ask of `change` names at least one lever: cut, add, reword, "
             "move_date, raise_budget or accept_slip, each with the detail the "
             "chairman would need to pull it. If nothing should change, the ask "
@@ -2943,7 +2963,7 @@ def file_review_report(
             status_code=422,
         )
     if body.ask.kind == "proceed" and body.ask.levers:
-        raise Refusal(
+        raise Correctable(
             "An ask of `proceed` carries no levers — `proceed` means nothing needs "
             "him. If you want something changed, the ask is `change`.",
             status_code=422,
@@ -3047,7 +3067,7 @@ def hypothesis_add(
     if ctx.agent.kind != "ceo":
         raise Refusal("Only the CEO states hypotheses.", status_code=403)
     if body.kill_date <= utcnow():
-        raise Refusal("kill_date must be in the future — a dated, falsifiable condition.")
+        raise Correctable("kill_date must be in the future — a dated, falsifiable condition.")
     row = Hypothesis(
         id=ids.new_id(ids.HYPOTHESIS),
         project_id=ctx.project.id,
@@ -3075,7 +3095,7 @@ def hypothesis_kill(
         raise Refusal("Only the CEO kills hypotheses.", status_code=403)
     row = session.get(Hypothesis, hypothesis_id)
     if row is None or row.project_id != ctx.project.id:
-        raise Refusal("Unknown hypothesis.", status_code=404)
+        raise Correctable("Unknown hypothesis.", status_code=404)
     row.status = HypothesisStatus.KILLED
     session.add(
         Decision(
@@ -3167,13 +3187,13 @@ def approval_request(
         # A brief is applied by being confirmed, so it must carry the text to
         # apply. Prose describing a new direction would be confirmed and change
         # nothing.
-        raise Refusal("A brief is filed with brief_propose, which carries the goal and "
+        raise Correctable("A brief is filed with brief_propose, which carries the goal and "
                       "standing orders his Confirm puts in force.", status_code=422)
     if body.kind == ApprovalKind.TOOL_PERMISSION:
         # Same reason: approving one is what moves the tool, so it must name
         # the tool and the move. Prose asking for access would be approved and
         # move nothing — and the agent would read the yes as permission.
-        raise Refusal("A tool permission is asked for with tool_permission_request, which "
+        raise Correctable("A tool permission is asked for with tool_permission_request, which "
                       "names the source, the tool and the move his yes applies.",
                       status_code=422)
     # An approval is a blocker on a human's desk with a default-deny clock on
@@ -3372,7 +3392,7 @@ def close_ask(
         raise Refusal("Only the CEO speaks to the chairman.", status_code=403)
     ask = session.get(Ask, body.ask_id)
     if ask is None or ask.project_id != ctx.project.id:
-        raise Refusal("No such ask.", status_code=404)
+        raise Correctable("No such ask.", status_code=404)
     if ask.status == AskStatus.OPEN:
         raise Refusal(
             "That question is still open — he has not answered and its window has not "
@@ -3390,7 +3410,7 @@ def close_ask(
     ).scalars().first()
     if (message is None or boardroom is None or message.channel_id != boardroom.id
             or message.sender_agent_id != ctx.agent.id):
-        raise Refusal(
+        raise Correctable(
             "message_id must be a boardroom message you posted. The ask closes because "
             "he was told what you did about it; the message is the proof, and without "
             "it this verb would just be a way of marking his question as handled.",
@@ -3479,7 +3499,7 @@ def _source_tool(session: Session, ctx: RunContext, entry: dict, tool: str):
     row = rows.get(tool)
     if row is None or row.gone_at is not None:
         offered = ", ".join(sorted(n for n, r in rows.items() if r.gone_at is None))
-        raise Refusal(f"{entry['name']} offers no tool named {tool!r}"
+        raise Correctable(f"{entry['name']} offers no tool named {tool!r}"
                       f"{f'. It offers: {offered}' if offered else ''}.", status_code=404)
     return row
 
@@ -3688,7 +3708,7 @@ def tool_permission_request(
             "with. If your work needs a denied tool, say so to the CEO.", status_code=403)
     entry = _project_data_source(ctx.project, body.source)
     if entry is None:
-        raise Refusal(
+        raise Correctable(
             f"{body.source!r} is not one of this project's data sources.", status_code=404)
     row = _source_tool(session, ctx, entry, body.tool)
     if row.permission == body.permission:
@@ -3941,7 +3961,7 @@ def _flag_for_his_yes(session: Session, ctx: RunContext, body: AssistIn) -> dict
     if body.flag_id is None:
         frozen = changes.merges_frozen(session, ctx.project)
         if frozen is not None and _NAMES_THE_FREEZE.search(f"{body.what} {body.where or ''}"):
-            raise Refusal(
+            raise Correctable(
                 "Not filed: merging is frozen by a flag only his answer closes, and an "
                 f"assist's yes does not reach it on its own. File it again with flag_id: "
                 f"{frozen.id}, and his yes on this answers it. There is no other button.",
@@ -3949,7 +3969,7 @@ def _flag_for_his_yes(session: Session, ctx: RunContext, body: AssistIn) -> dict
         return None
     flag = session.get(Flag, body.flag_id)
     if flag is None or flag.project_id != ctx.project.id:
-        raise Refusal("Unknown flag.", status_code=404)
+        raise Correctable("Unknown flag.", status_code=404)
     if flag.status != FlagStatus.RAISED or flag.kind not in flag_lib.ACK_CLOSES:
         raise Refusal(f"His answer does not close this {flag.kind} flag ({flag.status}), so "
                       "there is no yes to ask him for.", status_code=409)
@@ -3967,7 +3987,7 @@ def _change_for_his_yes(session: Session, ctx: RunContext, body: AssistIn) -> di
             change = changes.by_number(session, ctx.project, number)
             if change is not None and change.status in changes.LIVE \
                     and changes.waits_on_chairman(change):
-                raise Refusal(
+                raise Correctable(
                     f"Not filed: change #{number} waits on the chairman's own yes, and an "
                     "assist's yes does not reach it on its own. File it again with "
                     f"change_number: {number}, and his yes on this approves that change on "
@@ -3975,7 +3995,7 @@ def _change_for_his_yes(session: Session, ctx: RunContext, body: AssistIn) -> di
         return None
     change = changes.by_number(session, ctx.project, body.change_number)
     if change is None:
-        raise Refusal(f"Unknown change #{body.change_number}.", status_code=404)
+        raise Correctable(f"Unknown change #{body.change_number}.", status_code=404)
     waiting = changes.waits_on_chairman(change)
     if change.status not in changes.LIVE or not change.head_sha or not waiting:
         raise Refusal(f"Change #{change.number} waits on nothing only the chairman can "
@@ -4116,7 +4136,7 @@ def capacity_request(
             status_code=403,
         )
     if body.rule not in REQUESTABLE_CAPACITY:
-        raise Refusal(
+        raise Correctable(
             f"{body.rule!r} is not a capacity dial. You may put a case for "
             f"{', '.join(sorted(REQUESTABLE_CAPACITY))} — the rules that govern how "
             "much work this project may do. Rules about who decides, what the bar is, "
@@ -4234,7 +4254,7 @@ def brief_propose(
     try:
         proposed = briefs.normalise(body.goal, body.standing_orders, body.retired)
     except briefs.BriefError as exc:
-        raise Refusal(str(exc), status_code=422) from exc
+        raise Correctable(str(exc), status_code=422) from exc
     if not briefs.is_change(ctx.project, proposed):
         raise Refusal("That is the brief already in force, word for word. Nothing to "
                       "confirm.", status_code=409)
@@ -4539,7 +4559,7 @@ def credential_scope(
             status_code=403,
         )
     if not body.add_roles and not body.remove_roles:
-        raise Refusal("Nothing to change.", status_code=422)
+        raise Correctable("Nothing to change.", status_code=422)
     if body.add_roles:
         # A grant to a role that does not exist grants nothing while telling
         # everyone it did — the worst kind of success. Which is equally true of
@@ -4549,7 +4569,7 @@ def credential_scope(
         select(Secret).where(Secret.project_id == ctx.project.id, Secret.name == name)
     ).scalar_one_or_none()
     if row is None or row.kind != "service":
-        raise Refusal(f"No service credential named {name!r} on this project.",
+        raise Correctable(f"No service credential named {name!r} on this project.",
                       status_code=404)
     if name in datasource_tools.owned_secret_names(ctx.project):
         raise Refusal(
@@ -4693,7 +4713,7 @@ def purchase_finish(
 ) -> dict:
     row = session.get(SideEffect, purchase_id)
     if row is None or row.project_id != ctx.project.id or row.kind != "purchase":
-        raise Refusal("Unknown purchase.", status_code=404)
+        raise Correctable("Unknown purchase.", status_code=404)
     if row.status != SideEffectStatus.RECORDED:
         return {
             "purchase_id": row.id,
@@ -4794,7 +4814,7 @@ def side_effect_finish(
 ) -> dict:
     row = session.get(SideEffect, effect_id)
     if row is None or row.project_id != ctx.project.id:
-        raise Refusal("Unknown side effect.", status_code=404)
+        raise Correctable("Unknown side effect.", status_code=404)
     row.status = SideEffectStatus.COMPLETED if body.ok else SideEffectStatus.FAILED
     row.result = body.result
     row.completed_at = utcnow()
@@ -4848,11 +4868,11 @@ def _artifact_key(ctx: RunContext, ref: str) -> str:
 
     ref = (ref or "").strip()
     if not ref:
-        raise Refusal("pass ref — an artifact key or the uri that was cited.", 422)
+        raise Correctable("pass ref — an artifact key or the uri that was cited.", 422)
     key = key_for_uri(ref) if is_store_uri(ref) else ref
     # ".." satisfies a prefix check and still resolves out of the project.
     if not key or not key.startswith(f"projects/{ctx.project.id}/") or ".." in key.split("/"):
-        raise Refusal(
+        raise Correctable(
             f"{ref!r} is not one of this project's artifacts. artifact_list shows "
             "the ones that are.",
             status_code=404,
@@ -4879,7 +4899,7 @@ def artifact_put(
 
     filename = body.filename.strip()
     if "/" in filename or "\\" in filename or filename in (".", "..") or "\x00" in filename:
-        raise Refusal(
+        raise Correctable(
             "filename must be a plain file name — no path separators. The platform "
             "chooses where artifacts live: projects/<project_id>/<run_id>/<filename>.",
             status_code=422,
@@ -4887,9 +4907,9 @@ def artifact_put(
     try:
         data = base64.b64decode(body.content_base64, validate=True)
     except (binascii.Error, ValueError):
-        raise Refusal("content_base64 is not valid base64.", status_code=422) from None
+        raise Correctable("content_base64 is not valid base64.", status_code=422) from None
     if len(data) > MAX_ARTIFACT_BYTES:
-        raise Refusal(
+        raise Correctable(
             f"artifact is {len(data)} bytes; the limit is "
             f"{MAX_ARTIFACT_BYTES // (1024 * 1024)} MB. Store large deliverables "
             "somewhere addressable and record the URL as evidence instead.",
@@ -4904,7 +4924,7 @@ def artifact_put(
         for ref in body.satisfies:
             requirement = scope.get(ref) or by_key.get(ref)
             if requirement is None:
-                raise Refusal(
+                raise Correctable(
                     f"satisfies names {ref!r}, which is not a requirement of this "
                     "project. Cite real scope or cite nothing — a deliverable that "
                     "claims to satisfy an invented requirement satisfies less than "
@@ -5065,7 +5085,7 @@ def artifact_get(
     from yaaf.core.artifacts import store
 
     if offset < 0 or limit < 1:
-        raise Refusal("offset must be 0 or more and limit at least 1.", status_code=422)
+        raise Correctable("offset must be 0 or more and limit at least 1.", status_code=422)
     key = _artifact_key(ctx, ref)
     try:
         data = store().get_bytes(key)

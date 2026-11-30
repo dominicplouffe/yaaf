@@ -96,11 +96,11 @@ def validate_metric_test(success_test: dict) -> None:
     one, and it would be the obvious way to launder a self-reported number
     through a mechanism that looks rigorous.
     """
-    from yaaf.server.policy import Refusal
+    from yaaf.server.policy import Correctable, Refusal
 
     source = success_test.get("source")
     if not isinstance(source, dict):
-        raise Refusal(
+        raise Correctable(
             'A metric test needs a source the project does not author: '
             '{"type": "metric", "source": {"kind": "http_json", "url": ..., "path": ...}, '
             '"direction": "decreasing", "target": 500000}. '
@@ -110,16 +110,16 @@ def validate_metric_test(success_test: dict) -> None:
     if kind == MetricSourceKind.HTTP_JSON:
         url = (source.get("url") or "").strip()
         if not url.startswith(("http://", "https://")):
-            raise Refusal("metric source.url must be an http(s) URL the platform can GET.")
+            raise Correctable("metric source.url must be an http(s) URL the platform can GET.")
         if not (source.get("path") or "").strip():
-            raise Refusal(
+            raise Correctable(
                 'metric source.path must say which number to read out of the document, '
                 'e.g. "$.current[-1].overall_rank".'
             )
     elif kind == MetricSourceKind.LEDGER:
         ledger_kind = (source.get("ledger_kind") or "").strip()
         if ledger_kind not in UNFORGEABLE_LEDGER_KINDS:
-            raise Refusal(
+            raise Correctable(
                 f"metric source.ledger_kind must be one of "
                 f"{', '.join(sorted(UNFORGEABLE_LEDGER_KINDS))} — the ledger rows this "
                 "project cannot write. `model_usage` and `external_spend` are booked by "
@@ -131,23 +131,23 @@ def validate_metric_test(success_test: dict) -> None:
         from yaaf.server.upkeep import MEASURES
 
         if source.get("measure") not in MEASURES:
-            raise Refusal(f"metric source.measure must be one of {', '.join(MEASURES)} — "
+            raise Correctable(f"metric source.measure must be one of {', '.join(MEASURES)} — "
                           "what a Code Factory's repo reports, read by the platform.")
     else:
-        raise Refusal(
+        raise Correctable(
             f"Unknown metric source kind {kind!r}. Available: "
             f"{', '.join(sorted(k.value for k in MetricSourceKind))}."
         )
 
     if success_test.get("direction") not in tuple(MetricDirection):
-        raise Refusal(
+        raise Correctable(
             'metric direction must be "increasing" or "decreasing" — which way is '
             "winning. Without it a reading is a number with no opinion in it."
         )
     try:
         float(success_test["target"])
     except (KeyError, TypeError, ValueError):
-        raise Refusal(
+        raise Correctable(
             "metric target must be the number that means done. A metric with no "
             "target measures without ever being able to say you arrived."
         ) from None
@@ -155,7 +155,7 @@ def validate_metric_test(success_test: dict) -> None:
     try:
         hours = float(hours)
     except (TypeError, ValueError):
-        raise Refusal("metric measure_every_hours must be a number of hours.") from None
+        raise Correctable("metric measure_every_hours must be a number of hours.") from None
     if hours < MIN_MEASURE_HOURS:
         raise Refusal(
             f"metric measure_every_hours must be at least {MIN_MEASURE_HOURS}. "

@@ -358,14 +358,12 @@ def test_a_days_long_chat_session_is_capped_on_rate_not_lifetime(client):
     app_module._CHAT_REFUSALS.pop(run_id, None)
 
     def refuse():
-        # Always refused: a top-level task may not name a person.
+        # Always refused, and a wall rather than a correction (policy.Correctable):
+        # an Explore project has no scope to propose, however it is phrased.
         return client.post(
-            "/agent/tasks",
-            json={"team_id": project["teams"][0]["id"], "title": "Do the thing",
-                  "goal": "A goal long enough to pass validation.",
-                  "assignee_agent_id": project["ceo_agent_id"],
-                  "success_test": {"type": "command", "command": "test -f /w/x.json"},
-                  "produces_external_evidence": True},
+            "/agent/requirements",
+            json={"statement": "A report exists, sourced and dated",
+                  "acceptance_test": {"type": "command", "command": "test -f /w/x.json"}},
             headers=bearer(ceo))
 
     for _ in range(4):
@@ -401,13 +399,11 @@ def test_an_ordinary_run_still_dies_on_its_fifth_refusal(client):
     project = make_project(client, constitution={"refusal_cap_per_run": 5})
     run_id, ceo = live_token(project["id"], project["ceo_agent_id"])
     for _ in range(5):
+        # A wall, not a correction: Explore has no scope to propose.
         client.post(
-            "/agent/tasks",
-            json={"team_id": project["teams"][0]["id"], "title": "Do the thing",
-                  "goal": "A goal long enough to pass validation.",
-                  "assignee_agent_id": project["ceo_agent_id"],
-                  "success_test": {"type": "command", "command": "test -f /w/x.json"},
-                  "produces_external_evidence": True},
+            "/agent/requirements",
+            json={"statement": "A report exists, sourced and dated",
+                  "acceptance_test": {"type": "command", "command": "test -f /w/x.json"}},
             headers=bearer(ceo))
     with db_session() as session:
         assert session.get(Run, run_id).token_revoked is True

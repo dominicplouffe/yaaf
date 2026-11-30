@@ -43,7 +43,7 @@ from yaaf.core.models import (
     RunQueue,
     utcnow,
 )
-from yaaf.server.policy import Refusal
+from yaaf.server.policy import Correctable, Refusal
 
 log = logging.getLogger(__name__)
 
@@ -115,7 +115,7 @@ def set_environment(session: Session, project: Project, agent: Agent, name: str,
 
     changes.require_factory(project)
     if name not in ENVIRONMENTS:
-        raise Refusal(f"An environment is one of {', '.join(ENVIRONMENTS)}.",
+        raise Correctable(f"An environment is one of {', '.join(ENVIRONMENTS)}.",
                       status_code=422)
     if name in KEYED:
         busy = session.execute(
@@ -157,7 +157,7 @@ def set_environment(session: Session, project: Project, agent: Agent, name: str,
 def _version(raw: str) -> tuple[int, int, int]:
     m = SEMVER.match(raw.strip())
     if not m:
-        raise Refusal("A version is MAJOR.MINOR.PATCH, like 1.4.2 — what changed, said "
+        raise Correctable("A version is MAJOR.MINOR.PATCH, like 1.4.2 — what changed, said "
                       "in a form tools and people both read.", status_code=422)
     return int(m.group(1)), int(m.group(2)), int(m.group(3))
 
@@ -256,7 +256,7 @@ def propose(session: Session, project: Project, agent: Agent, *, version: str,
     wanted = _version(version)
     previous = last_live(session, project.id)
     if previous is not None and wanted <= _version(previous.version):
-        raise Refusal(f"{version} is not after {previous.version}, which is live.",
+        raise Correctable(f"{version} is not after {previous.version}, which is live.",
                       status_code=422)
     since = previous.created_at if previous is not None else None
     query = select(Change).where(Change.project_id == project.id,
@@ -589,7 +589,7 @@ def open_incident(session: Session, project: Project, *, title: str, opened_by: 
 def write_postmortem(session: Session, project: Project, incident: Incident,
                      text: str) -> None:
     if len(text.strip()) < 80:
-        raise Refusal("A postmortem says what happened, why, and what changes so it "
+        raise Correctable("A postmortem says what happened, why, and what changes so it "
                       "cannot happen the same way again. That is more than a line.",
                       status_code=422)
     incident.postmortem = text.strip()[:20000]

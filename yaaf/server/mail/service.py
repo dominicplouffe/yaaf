@@ -67,7 +67,7 @@ from yaaf.server import policy
 from yaaf.server.mail import inbound, wire
 from yaaf.server.mail import settings as mail_settings
 from yaaf.server.mail.settings import MailSettings
-from yaaf.server.policy import Refusal
+from yaaf.server.policy import Correctable, Refusal
 
 log = logging.getLogger("yaaf.mail")
 
@@ -228,7 +228,7 @@ def thread(session: Session, project_id: str, thread_id: str, *, fence: bool,
            mark_read: bool) -> dict:
     found = session.get(MailThread, thread_id)
     if found is None or found.project_id != project_id:
-        raise Refusal(f"{thread_id!r} is not one of this project's email threads. "
+        raise Correctable(f"{thread_id!r} is not one of this project's email threads. "
                       "mail_read with no thread_id lists them.", status_code=404)
     messages = list(session.execute(
         select(MailMessage).where(MailMessage.thread_id == found.id)
@@ -312,7 +312,7 @@ def _artifact(session: Session, project_id: str, ref: str) -> Artifact:
             .order_by(Artifact.version.desc())
         ).scalars().first()
     if row is None or row.project_id != project_id:
-        raise Refusal(
+        raise Correctable(
             f"{ref!r} is not a deliverable this project has shipped. Ship the file "
             "with artifact_put first, then attach it by the name or artifact_id that "
             "returns — an email carries what shipped, not what is in the workspace.",
@@ -406,7 +406,7 @@ def send(session: Session, project: Project, agent: Agent, run: Run, *, to: str 
     if thread_id:
         found = session.get(MailThread, thread_id)
         if found is None or found.project_id != project.id:
-            raise Refusal(f"{thread_id!r} is not one of this project's email threads. "
+            raise Correctable(f"{thread_id!r} is not one of this project's email threads. "
                           "mail_read with no thread_id lists them.", status_code=404)
         if found.frozen_at is not None:
             raise Refusal(
@@ -416,7 +416,7 @@ def send(session: Session, project: Project, agent: Agent, run: Run, *, to: str 
                 "what is left to settle.", status_code=409)
     recipient = mail_settings.normalise(to) if to else (found.counterpart if found else None)
     if recipient is None:
-        raise Refusal("to must be one email address (or pass thread_id to answer a thread).",
+        raise Correctable("to must be one email address (or pass thread_id to answer a thread).",
                       status_code=422)
     if not cfg.allows(recipient):
         raise Refusal(
@@ -426,24 +426,24 @@ def send(session: Session, project: Project, agent: Agent, run: Run, *, to: str 
             "If this address should be on it, ask him in the boardroom and say why.",
             status_code=403)
     if found is None and not (subject or "").strip():
-        raise Refusal("A new email needs a subject.", status_code=422)
+        raise Correctable("A new email needs a subject.", status_code=422)
     text = (body or "").strip()
     if not text:
-        raise Refusal("body is empty. Say what you are sending and what you need back.",
+        raise Correctable("body is empty. Say what you are sending and what you need back.",
                       status_code=422)
     if len(text) > MAX_BODY_CHARS:
-        raise Refusal(f"body is {len(text)} characters; the limit is {MAX_BODY_CHARS}. "
+        raise Correctable(f"body is {len(text)} characters; the limit is {MAX_BODY_CHARS}. "
                       "Attach the long version as a shipped artifact.", status_code=413)
     task: Task | None = None
     if task_id:
         task = session.get(Task, task_id)
         if task is None or task.project_id != project.id:
-            raise Refusal(f"{task_id!r} is not a task on this project.", status_code=404)
+            raise Correctable(f"{task_id!r} is not a task on this project.", status_code=404)
     attached: Artifact | None = None
     if artifact:
         attached = _artifact(session, project.id, artifact)
         if attached.size_bytes > MAX_ATTACHMENT_BYTES:
-            raise Refusal(
+            raise Correctable(
                 f"{attached.name} is {attached.size_bytes // (1024 * 1024)} MB, and mail "
                 f"servers refuse much over {MAX_ATTACHMENT_BYTES // (1024 * 1024)} MB. Send "
                 "a link to where it can be fetched instead.", status_code=413)
