@@ -89,6 +89,18 @@ interface Gate { key: string; label: string; state: "ok" | "stop" | "busy"; hint
 const COUNTS = "Counts runs where an agent works. Reading messages, checks and scans "
   + "are not counted. A run counts when it starts, so the count can pass the limit by one.";
 
+/** The batching rule in plain words, with the server's own numbers. */
+function batchingHint(c: Dashboard["activity"]["coalescing"]): string {
+  const r = c.rule;
+  const rule = r
+    ? `It runs when ${r.count} messages are waiting, or once the oldest has waited ${r.message_minutes} minutes`
+      + ` (system notices: ${r.notice_count}, or ${r.notice_minutes} minutes)`
+    : "It runs once a few pile up or the oldest has waited a few minutes";
+  return "An agent is free, but one or two messages are not worth a run on their own. "
+    + rule + (c.ripe_at ? `; at the latest ${time(c.ripe_at)}` : "")
+    + ". Your own messages wake it at once.";
+}
+
 function gates(dash: Dashboard, vitals: VitalsView | null): Gate[] {
   const a = dash.activity;
   const b = a.blocked_by;
@@ -110,8 +122,19 @@ function gates(dash: Dashboard, vitals: VitalsView | null): Gate[] {
       hint: `${a.pacing.used} of ${a.pacing.cap} in the last 60 minutes`
         + (a.pacing.frees_at ? `; the next one may start at ${time(a.pacing.frees_at)}` : "")
         + `. ${COUNTS}` },
-    { key: "agent", label: b === "agents_busy" ? "Agents busy" : "Agent free",
-      state: b === "wake_ceiling" || b === "coalescing" ? "stop" : b === "agents_busy" ? "busy" : "ok" },
+    // "✕ Agent free" was this chip's reading while an agent sat free and
+    // deliberately held: it said the opposite of what was true. Each wall
+    // names itself; batching is a choice, not a stop, so it is not a ✕.
+    b === "coalescing"
+      ? { key: "agent", label: "Batching messages", state: "busy",
+          hint: batchingHint(a.coalescing) }
+      : b === "wake_ceiling"
+      ? { key: "agent", label: "Agent wake limit", state: "stop",
+          hint: `Each agent may start ${a.wake_ceiling.cap} runs an hour, and every agent with work has used them`
+            + (a.wake_ceiling.frees_at ? `; the next may start at ${time(a.wake_ceiling.frees_at)}` : "")
+            + "." }
+      : { key: "agent", label: b === "agents_busy" ? "Agents busy" : "Agent free",
+          state: b === "agents_busy" ? "busy" : "ok" },
     { key: "slot", label: `Run slots ${a.concurrency.in_flight}/${a.concurrency.cap}`,
       state: b === "concurrency" ? "busy" : "ok" },
   ];
