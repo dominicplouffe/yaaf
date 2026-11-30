@@ -237,7 +237,10 @@ def run_day(session: Session, project: Project, cons: ConstitutionDoc,
                     return f"Message in {teams[channel.team_id]}'s channel"
                 return "Messages"
             if family == "plan":
-                return "Planning check-in" if r.get("kind") == "heartbeat" else "Daily check-in"
+                if r.get("kind") == "heartbeat":
+                    return ("Follow-up after a run that died" if r.get("name") == "recovery"
+                            else "Planning check-in")
+                return "Daily check-in"
             return "Delivery date check" if r.get("kind") == "commitment" else "A question to you timed out"
         return FAMILIES[family][0]
 

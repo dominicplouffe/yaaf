@@ -550,10 +550,12 @@ class ConstitutionDoc(BaseModel):
     ceo_heartbeat_hours: float = _rule(
         6.0, gt=0, group="CEO cadence", label="Hours between planning wakes",
         help="How often the CEO wakes to plan when nothing else has woken it. Every wake "
-             "is a full-price run.")
+             "is a full-price run. A CEO run that dies mid-work is followed up about ten "
+             "minutes later instead, up to twice in a row.")
     ceo_heartbeat_always: bool = _rule(
         False, group="CEO cadence", label="Plan even with an empty board",
-        help="Off, a planning wake is skipped when there is no open task and no live bet — "
+        help="Off, a planning wake is skipped when the CEO has no move: no open task, no "
+             "live bet, and no open requirement that is its to act on rather than yours — "
              "it would buy a full-price run to conclude 'nothing to do'. On for a project "
              "you want thinking anyway.")
     ceo_daily_at: str | None = _rule(

@@ -3422,12 +3422,13 @@ def warn_stall(session: Session, project: Project, cons: ConstitutionDoc) -> Non
     if not (waiting["ready_tasks"] or waiting["claimed_tasks"]
             or waiting["blocked_tasks"] or waiting["checking_tasks"]
             or waiting["reviewing_tasks"] or waiting["notices"]
-            # Open scope with a closed board is the one shape of "nothing on
-            # the board" that is not quiet at all. Every other term here is a
-            # task row or a notice, so a project waiting on the chairman with
-            # its work finished under it read as zero across the board and
-            # bought silence from the one watchdog written to notice silence.
-            or waiting["open_scope_no_board"]):
+            # Scope that is the CEO's move with nothing on the board under it
+            # is the one shape of "nothing on the board" that is not quiet at
+            # all. Every other term here is a task row or a notice, so a
+            # project whose plan was half-filed, or whose work finished under
+            # open scope, read as zero across the board and bought silence
+            # from the one watchdog written to notice silence.
+            or waiting["scope_on_the_ceo"]):
         return  # nothing on the board and nothing open: quiet is the right answer
     # A gate that names its own clearing time is a wait, not a stall — the
     # watchdog exists for silence nobody can explain, not for one the product

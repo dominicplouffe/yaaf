@@ -421,9 +421,9 @@ def test_open_scope_with_an_empty_board_still_wakes_the_ceo(client):
     with db_session() as session:
         project_row = session.get(Project, project["id"])
         cons = effective(session, project["id"])
-        assert dispatcher._open_scope_with_no_board(session, project_row, cons) == 1
+        assert dispatcher._scope_on_the_ceo(session, project_row, cons) == 1
         state = dispatcher.activity_state(session, project_row, cons)
-        assert state["waiting"]["open_scope_no_board"] == 1
+        assert state["waiting"]["scope_on_the_ceo"] == 1
         assert dispatcher._ceo_has_planning_material(session, project_row, cons)
 
 
@@ -503,7 +503,7 @@ def test_scope_parked_on_the_chairman_is_not_the_project_going_quiet(client):
     with db_session() as session:
         row = session.get(Project, project["id"])
         cons = effective(session, project["id"])
-        assert dispatcher._open_scope_with_no_board(session, row, cons) == 0
+        assert dispatcher._scope_on_the_ceo(session, row, cons) == 0
         assert not dispatcher._ceo_has_planning_material(session, row, cons)
         # The screen still names it — this is about not nagging him for it.
         assert dispatcher.activity_state(

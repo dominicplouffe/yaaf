@@ -121,6 +121,9 @@ def constitution_prose(cons: ConstitutionDoc, project: Project) -> str:
         "A correction is different: an answer marked 'Not counted' means some form of "
         "the same call works (a name it could not find, a field in the wrong shape) — "
         "fix what it says and make the call again.\n"
+        "- Name things as you were shown them: a requirement by key (R-01), a change by "
+        "number (#12), a team or colleague by name, a room as boardroom, leadership or "
+        "team. Any *_id field takes the name as well as the id.\n"
         f"{_cadence_clause(cons)}"
         f"{_authority_clause(cons, project)}"
         "- Asking the chairman is allowed, never required. Default to deciding and "
@@ -1652,6 +1655,36 @@ def _you_said_lately(session: Session, agent: Agent, now) -> dict | None:
     }
 
 
+def _last_run_died(session: Session, run: Run, agent: Agent) -> dict | None:
+    """This agent's previous work run, when it ended without finishing: how it
+    ended and what it wrote on the way out.
+
+    A run is stateless, and a dying run usually knows exactly what is left —
+    one CEO, cut off for refusals, ended its summary "Next run: file the
+    remaining five requirements without dependency links, wire the links
+    afterwards…". Nothing carried that to the next run, so the plan lived
+    only on the Runs page. Shown once, to the run after the death; a run that
+    finished clears it."""
+    from yaaf.server.deaths import DEAD_STATUSES, cause_of
+    from yaaf.server.dispatcher import TALK_RUN_KINDS
+
+    prior = session.execute(
+        select(Run).where(Run.agent_id == agent.id, Run.id != run.id,
+                          Run.kind.not_in(TALK_RUN_KINDS),
+                          Run.created_at <= run.created_at)
+        .order_by(Run.created_at.desc()).limit(1)
+    ).scalar_one_or_none()
+    if prior is None or prior.status not in DEAD_STATUSES:
+        return None
+    return {
+        "status": prior.status,
+        "cause": cause_of(prior.status, prior.summary),
+        "its_last_words": (prior.summary or "")[:1500] or None,
+        "note": ("Your previous run ended before it finished. Read what it said it "
+                 "would do next and pick that up, unless the board has moved on."),
+    }
+
+
 def build_context_pack(session: Session, run: Run, agent: Agent, project: Project) -> dict:
     """The CEO's or an agent's picture of the project, for one run.
 
@@ -1731,6 +1764,10 @@ def build_context_pack(session: Session, run: Run, agent: Agent, project: Projec
         task = session.get(Task, task_id)
         if task is not None:
             pack["task"] = _task_context(session, task)
+
+    died = _last_run_died(session, run, agent)
+    if died:
+        pack["last_run_died"] = died
 
     if agent.kind == AgentKind.CEO:
         pack["chairman"] = _chairman_state(session, project, agent, now)

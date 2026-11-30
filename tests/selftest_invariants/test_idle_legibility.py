@@ -158,7 +158,7 @@ def _synthetic(gate: str | None) -> dict:
         "waiting": {"ready_tasks": 1, "claimable_tasks": 0, "gated_tasks": 1,
                     "claimed_tasks": 0, "blocked_tasks": 1, "checking_tasks": 1,
                     "reviewing_tasks": 1, "notices": 2, "unread": 4,
-                    "open_scope_no_board": 0, "agents_with_work": 1},
+                    "scope_on_the_ceo": 0, "agents_with_work": 1},
         "board": {"claimable": 0, "gated": 1, "next_gate_at": at, "blocked": 1,
                   "checking": 1, "reviewing": 1,
                   "checks_lost": ["Shortlist the models"],

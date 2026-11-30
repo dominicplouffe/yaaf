@@ -95,6 +95,7 @@ from yaaf.server.notify import (
     project_link,
 )
 from yaaf.server.policy import Correctable, Refusal
+from yaaf.server.refs import ResolvingRoute
 from yaaf.server.rows import approval_row, approval_undo, chairman_time
 
 
@@ -153,7 +154,10 @@ def _talk_waits_for_his_word(request: Request, ctx: RunContext = Depends(run_aut
         raise Refusal(intent.refusal(held), status_code=409)
 
 
-router = APIRouter(dependencies=[Depends(_the_agent_acts), Depends(_talk_waits_for_his_word)])
+# Every name an agent was handed (R-01, #12, a team, a colleague, a room) is
+# swapped for the id it names before any route reads the request (refs.py).
+router = APIRouter(route_class=ResolvingRoute,
+                   dependencies=[Depends(_the_agent_acts), Depends(_talk_waits_for_his_word)])
 
 WAKE_CHANNEL = "yaaf_wake"
 
@@ -1479,20 +1483,6 @@ def file_directive(
     }
 
 
-def _requirement_ref(session: Session, project_id: str, ref: str) -> Requirement | None:
-    """A requirement named either way the platform names one: its key (R-01),
-    which is what every screen, brief and propose answer shows, or its id. A
-    route that took only the id refused the key it had just handed out."""
-    ref = (ref or "").strip()
-    row = session.get(Requirement, ref)
-    if row is None:
-        row = session.execute(
-            select(Requirement).where(Requirement.project_id == project_id,
-                                      Requirement.key == ref.upper())
-        ).scalar_one_or_none()
-    return row if row is not None and row.project_id == project_id else None
-
-
 def _requirement_by_key(session: Session, project_id: str, key: str) -> Requirement:
     row = session.execute(
         select(Requirement).where(
@@ -2102,8 +2092,8 @@ def propose_requirement(
     policy.record_requirement_event(session, requirement, RequirementStatus.PROPOSED,
                                     f"agent:{ctx.agent.id}", from_status=None)
     for source_id in body.depends_on:
-        source = _requirement_ref(session, ctx.project.id, source_id)
-        if source is None:
+        source = session.get(Requirement, source_id)
+        if source is None or source.project_id != ctx.project.id:
             raise Correctable(
                 f"Unknown requirement in depends_on: {source_id}. Name one this project "
                 "already has, by key (R-01) or id. To link to one you have not filed "
@@ -2219,9 +2209,10 @@ def add_requirement_edge(
 ) -> dict:
     if ctx.agent.kind != AgentKind.CEO:
         raise Refusal("Only the CEO sequences requirements.", status_code=403)
-    target = _requirement_ref(session, ctx.project.id, body.requirement_id)
-    source = _requirement_ref(session, ctx.project.id, body.depends_on_requirement_id)
-    if target is None or source is None:
+    target = session.get(Requirement, body.requirement_id)
+    source = session.get(Requirement, body.depends_on_requirement_id)
+    if (target is None or source is None or target.project_id != ctx.project.id
+            or source.project_id != ctx.project.id):
         missing = body.requirement_id if target is None else body.depends_on_requirement_id
         raise Correctable(f"No requirement {missing} in this project; name one by key "
                           "(R-01) or id.", status_code=404)
@@ -3024,6 +3015,20 @@ class EvidenceAdd(BaseModel):
 def evidence_add(
     body: EvidenceAdd, ctx: RunContext = Depends(run_auth), session: Session = Depends(db)
 ) -> dict:
+    if body.task_id is None:
+        # Clearly meant: the work this run holds. A run woken for one task, or
+        # an agent holding exactly one claimed task (it may hold no more), has
+        # only one thing its observation can have come from. Five runs ended
+        # in a month on being refused for not naming it. Two candidates or
+        # none and it is still refused, as before: that is a real question.
+        held = ([ctx.run.task_id] if ctx.run.task_id else session.execute(
+            select(Task.id).where(Task.project_id == ctx.project.id,
+                                  Task.status == TaskStatus.CLAIMED,
+                                  or_(Task.claimed_by_agent_id == ctx.agent.id,
+                                      Task.assignee_agent_id == ctx.agent.id))
+        ).scalars().all())
+        if len(held) == 1:
+            body.task_id = held[0]
     policy.check_evidence_add(session, ctx.project, body.kind, body.source_url,
                               body.task_id)
     row = Evidence(

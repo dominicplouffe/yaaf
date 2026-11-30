@@ -1522,9 +1522,11 @@ def activity_state(session: Session, project: Project, cons: ConstitutionDoc) ->
                                         Heartbeat.name == "planning")
             ).scalar_one_or_none()
             due = beat is None or beat.last_fired_at <= now - timedelta(hours=hours)
-            if due and (beat is None
-                        or cons.ceo_heartbeat_always
-                        or _ceo_has_planning_material(session, project, cons)):
+            recovering = not due and _recovery_due(session, agent, beat, now)
+            if (due and (beat is None
+                         or cons.ceo_heartbeat_always
+                         or _ceo_has_planning_material(session, project, cons))
+                    or recovering and _ceo_has_planning_material(session, project, cons)):
                 pending += 1
                 heartbeat_due = True
         wakes = _wakes_last_hour(session, agent)
@@ -1706,13 +1708,14 @@ def activity_state(session: Session, project: Project, cons: ConstitutionDoc) ->
             # And finished work waiting on a reader, for the same reason: a
             # board of nothing but reads is a board with work in hand.
             "reviewing_tasks": board["reviewing"],
-            # Scope that is open with nothing left under it. Every counter
+            # Scope whose next move is the CEO's (`_scope_on_the_ceo`): open,
+            # not on the chairman's desk, nothing under it. Every counter
             # above is a task row or a notice, and this is the one state where
             # all of them are legitimately zero while the project is doing
             # nothing about work it has not finished — which is how the stall
             # watchdog came to disarm itself on the exact projects it was
             # written for.
-            "open_scope_no_board": _open_scope_with_no_board(session, project, cons),
+            "scope_on_the_ceo": _scope_on_the_ceo(session, project, cons),
             "notices": notices_total,
             # Counted here because the fallback brief used to assert its
             # absence — "nobody has unread work" — on a project where three
@@ -2138,11 +2141,19 @@ def _wake_reasons(
                                     Heartbeat.name == "planning")
         ).scalar_one_or_none()
         due = beat is None or beat.last_fired_at <= now - timedelta(hours=hours)
-        if due:
+        # A run that died left its plan half-done; the beat it rode is spent,
+        # and waiting the full cadence for the next one is how a CEO cut off
+        # for refusals at 13:18 had no run until its chairman nudged it.
+        recovering = not due and _recovery_due(session, agent, beat, now)
+        if due or recovering:
             skip = (beat is not None
                     and not reasons
                     and not cons.ceo_heartbeat_always
                     and not _ceo_has_planning_material(session, project, cons))
+            if recovering:
+                # Recovery is for unfinished business only, whatever the dial
+                # says about waking in silence.
+                skip = not _ceo_has_planning_material(session, project, cons)
             # A delivered project has nothing left to plan: every requirement
             # is true and new scope is refused (policy.check_new_scope). A
             # planning beat here is a run spent deciding not to invent work,
@@ -2154,7 +2165,8 @@ def _wake_reasons(
             else:
                 beat.last_fired_at = now
             if not skip:
-                reasons.append({"kind": "heartbeat", "name": "planning"})
+                reasons.append({"kind": "heartbeat",
+                                "name": "recovery" if recovering else "planning"})
 
         # 4b. Daily wake at a wall-clock time (config: ceo_daily_at "HH:MM" +
         #     timezone). Fires once per local day, at or after the target;
@@ -2194,6 +2206,46 @@ def _wake_reasons(
     return reasons
 
 
+#: How long after a CEO work run dies before the planning beat is due again
+#: instead of at the next cadence. Long enough that an outage is not hammered;
+#: short against a cadence measured in hours.
+RECOVERY_MINUTES = 10
+#: Work runs dying in a row after which recovery stops and the ordinary cadence
+#: (and the stall watchdog, and the deaths banner) take over: a run that dies
+#: every time is a fault for a person to see, not something to retry at speed.
+RECOVERY_ATTEMPTS = 3
+
+
+def _recovery_due(session: Session, agent: Agent, beat: Heartbeat | None, now) -> bool:
+    """The CEO's last work run died, nothing has woken it since, and it has not
+    died RECOVERY_ATTEMPTS times running. The caller still requires the CEO to
+    have a move (`_ceo_has_planning_material`), so a death with nothing left to
+    do wakes nobody."""
+    from yaaf.server.deaths import DEAD_STATUSES
+
+    recent = session.execute(
+        select(Run.status, Run.finished_at).where(
+            Run.agent_id == agent.id, Run.kind.not_in(TALK_RUN_KINDS))
+        .order_by(Run.created_at.desc()).limit(RECOVERY_ATTEMPTS)
+    ).all()
+    if not recent:
+        return False
+    status, finished = recent[0]
+    # The chairman's kill switch is a decision, not a death to recover from.
+    if status not in DEAD_STATUSES or status == RunStatus.KILLED or finished is None:
+        return False
+    if finished > now - timedelta(minutes=RECOVERY_MINUTES):
+        return False
+    if beat is not None and beat.last_fired_at >= finished:
+        return False   # a beat already fired after it: that was the recovery
+    died_in_a_row = 0
+    for st, _ in recent:
+        if st not in DEAD_STATUSES:
+            break
+        died_in_a_row += 1
+    return died_in_a_row < RECOVERY_ATTEMPTS
+
+
 def _ceo_has_planning_material(session: Session, project: Project,
                                cons: ConstitutionDoc) -> bool:
     """Anything the planning heartbeat could act on: an open top-level task, a
@@ -2214,7 +2266,7 @@ def _ceo_has_planning_material(session: Session, project: Project,
     """
     if policy.open_top_level_tasks(session, project.id):
         return True
-    if _open_scope_with_no_board(session, project, cons):
+    if _scope_on_the_ceo(session, project, cons):
         return True
     return session.execute(
         select(func.count(Hypothesis.id)).where(
@@ -2224,47 +2276,72 @@ def _ceo_has_planning_material(session: Session, project: Project,
     ).scalar_one() > 0
 
 
-def _open_scope_with_no_board(session: Session, project: Project,
-                              cons: ConstitutionDoc) -> int:
-    """Requirements still open, whose every task is closed, and which THIS
-    project's CEO could actually do something about.
+def _scope_on_the_ceo(session: Session, project: Project, cons: ConstitutionDoc) -> int:
+    """Open requirements whose next move is the CEO's, and nobody else's.
 
-    Read-only, and counted rather than merely tested, because two places need
-    it: the planning wake above, and the stall watchdog — whose guard was six
-    task-and-notice counters, every one of which reads zero in exactly this
-    state. A project can be doing nothing, with scope open, and be invisible to
-    both.
+    The question used to be asked the other way round: which states count as
+    work? Only IN_PROGRESS and CHECKING with an empty board did, so any state
+    nobody had listed slept — and two did. A plan the CEO was still writing
+    (R-00 pending, R-01 proposed, on a project where the CEO accepts its own
+    scope) left a CEO whose filing run had died with no wake for hours, and
+    its chairman had to nudge it; scope accepted but not yet started (PENDING,
+    no tasks) would have slept the same way.
 
-    The subtraction is the whole of the correctness here. Scope parked on the
-    chairman's own verdict has an empty board for a reason that is not a fault:
-    it is HIS move, `blocked_by` already says so, and `nag_observable_requirements`
-    already chases him daily. Counting it here would wake the CEO every heartbeat
-    to conclude "still waiting on him", at full price, and email him every few
-    hours that his project has gone quiet — about a silence he is producing. The
-    set is taken from `policy.awaiting_chairman` rather than from the statuses,
-    so it follows the autonomy dial: where the CEO holds `verdict_policy`, a
-    CHECKING requirement IS its move and does count.
+    So every open requirement is the CEO's move unless one of these says whose
+    it is instead:
+
+      * the chairman's — `policy.awaiting_chairman` (scope he accepts, a
+        verdict he gives), which follows the autonomy dial and is already
+        chased on his desk and by email;
+      * the platform's — R-00 while every proposal under it waits on him,
+        and work refused for a dependency or a closed stage, which opens by
+        itself when the upstream requirement (itself counted here) settles;
+      * the team's — any open task under it: those agents are woken for it.
+
+    Read-only and counted, because two places need it: the planning wake and
+    the stall watchdog. A state added to `RequirementStatus` later is the
+    CEO's move until someone writes down why it is not.
     """
-    parked = {r.id for r in policy.awaiting_chairman(session, project, cons)["verdicts"]}
+    waiting = policy.awaiting_chairman(session, project, cons)
+    parked = {r.id for r in waiting["plan"]} | {r.id for r in waiting["verdicts"]}
+    plan_gate = policy.plan_requirement(session, project.id)
     open_reqs = [
-        rid for rid in session.execute(
-            select(Requirement.id).where(
+        r for r in session.execute(
+            select(Requirement).where(
                 Requirement.project_id == project.id,
-                Requirement.status.in_(
-                    [RequirementStatus.IN_PROGRESS, RequirementStatus.CHECKING]),
+                Requirement.status.not_in(policy.CLOSED_REQUIREMENT_STATUSES),
             )
         ).scalars()
-        if rid not in parked
+        if r.id not in parked
     ]
     if not open_reqs:
         return 0
     with_board = set(session.execute(
         select(Task.requirement_id).where(
-            Task.requirement_id.in_(open_reqs),
+            Task.requirement_id.in_([r.id for r in open_reqs]),
             Task.status.in_(policy.OPEN_TASK_STATUSES),
         ).distinct()
     ).scalars())
-    return sum(1 for rid in open_reqs if rid not in with_board)
+
+    owed = 0
+    for req in open_reqs:
+        if req.id in with_board:
+            continue
+        if plan_gate is not None and req.id == plan_gate.id:
+            # The plan is unfinished. His move only if what is proposed under
+            # it is all on his desk; otherwise proposing, accepting, cutting or
+            # re-estimating is the CEO's.
+            if waiting["plan"]:
+                continue
+            owed += 1
+            continue
+        if req.status == RequirementStatus.PENDING:
+            try:
+                policy.check_work_allowed_for(session, project, req)
+            except policy.Refusal:
+                continue   # waits on an upstream requirement or a stage
+        owed += 1
+    return owed
 
 
 def _daily_wake_due(session: Session, project: Project, cons: ConstitutionDoc,
