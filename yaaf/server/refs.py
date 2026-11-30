@@ -189,18 +189,16 @@ def _caller(session: Session, request: Request) -> tuple[str, Agent] | None:
     return (run.project_id, agent) if agent is not None else None
 
 
-async def resolve_request(request: Request) -> Request:
-    """The same request, with every name in its path, query and JSON body
-    swapped for the id it names. The route reads the result and never knows."""
-    from starlette.datastructures import QueryParams
-
+def _rewrite(request: Request, body: bytes) -> tuple[dict, list, bool, bytes] | None:
+    """The resolved path params, query items, whether the query changed, and
+    body — or None when there is nothing to rewrite. Blocking database work:
+    call it from a worker thread, never on the event loop."""
     from yaaf.core.db import db_session
 
-    body = await request.body()
     with db_session() as session:
         caller = _caller(session, request)
         if caller is None:
-            return request
+            return None
         project_id, agent = caller
 
         path, path_changed = _resolve_mapping(session, project_id, agent,
@@ -221,7 +219,26 @@ async def resolve_request(request: Request) -> Request:
                     new_body = json.dumps(data).encode()
 
     if not (path_changed or query_changed or new_body is not body):
+        return None
+    return path, query_items, query_changed, new_body
+
+
+async def resolve_request(request: Request) -> Request:
+    """The same request, with every name in its path, query and JSON body
+    swapped for the id it names. The route reads the result and never knows.
+
+    The lookups run in a worker thread. On the event loop, a wait for a pooled
+    connection froze the whole API: on 30 November 2026 it stopped answering
+    /healthz for 90 seconds, three times in an hour, and the watchdog
+    restarted it each time."""
+    from starlette.concurrency import run_in_threadpool
+    from starlette.datastructures import QueryParams
+
+    body = await request.body()
+    rewritten = await run_in_threadpool(_rewrite, request, body)
+    if rewritten is None:
         return request
+    path, query_items, query_changed, new_body = rewritten
     # Request state lives in scope["state"]. Touch it first so the copy shares
     # the one dict: the run id `run_auth` records there is what the refusal
     # handler, which holds the ORIGINAL request, counts against.
