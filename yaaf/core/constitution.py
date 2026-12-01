@@ -329,11 +329,13 @@ class ConstitutionDoc(BaseModel):
         help="Your educated guess at the month, in USD, under API-key billing. This is "
              "a PLAN, not a wall: crossing it does not stop the project, it obliges the "
              "CEO to report the overrun with what the money bought. The wall is the "
-             "hard stop below.")
+             "hard stop below. With a budget for the whole job it is never above that "
+             "budget, and it moves when that budget moves.")
     monthly_token_cap: int = _rule(
         200_000_000, ge=0, group="Budgets", label="Monthly token budget",
         help="The same plan, in tokens, under subscription billing. Crossing it obliges "
-             "a report, never a pause.")
+             "a report, never a pause. With a token budget for the whole job it is "
+             "never above that budget, and it moves when that budget moves.")
     hard_stop_multiple: float = _rule(
         3.0, ge=1.0, group="Budgets", label="Hard stop, as a multiple of the budget",
         help="The wall. At budget × this, the project pauses itself, live runs are "
@@ -850,6 +852,23 @@ class ConstitutionDoc(BaseModel):
                 "monthly and quarterly cycles take cycle_day 1-28: the 29th to 31st do "
                 "not exist in every month, and a rhythm that quietly moves is not a "
                 "rhythm — pick a day every month has")
+        return self
+
+    @model_validator(mode="after")
+    def _month_within_the_job(self) -> ConstitutionDoc:
+        # With a budget for the whole job, the job's budget IS the money: a
+        # month planned above it can never be reached, and a CEO told to give
+        # the project more room can raise it and change nothing. On 1 December
+        # 2026 one did — "make it 1,000,000,000 tokens" went to the monthly cap,
+        # was confirmed "in force", and the job budget paused the project at
+        # 100M minutes later. So the month is never above the job, in every
+        # document that loads. Clamped rather than refused here so a stored
+        # version from before the rule still loads; writes that ASK for a month
+        # above the job are refused in `propose_amendment`.
+        if self.project_token_budget and self.monthly_token_cap > self.project_token_budget:
+            self.monthly_token_cap = self.project_token_budget
+        if self.project_usd_budget and self.monthly_usd_cap > self.project_usd_budget:
+            self.monthly_usd_cap = self.project_usd_budget
         return self
 
     @model_validator(mode="after")
@@ -1554,6 +1573,42 @@ def unknown_rules(changes: dict[str, Any]) -> list[str]:
     return problems[:10]
 
 
+#: (job budget rule, monthly plan rule), per billing unit.
+JOB_AND_MONTH = (("project_token_budget", "monthly_token_cap"),
+                 ("project_usd_budget", "monthly_usd_cap"))
+
+
+def month_follows_job(before: ConstitutionDoc, changes: dict[str, Any]) -> dict[str, Any]:
+    """`changes`, with the monthly plan carried along with the job budget.
+
+    The month may never be above the job (`_month_within_the_job`), and a month
+    left BELOW a raised job is the same trap from the other side: its hard stop
+    pauses the project before the money he just gave it is reached. So when the
+    job budget moves and the month was matched to it (as creation sets it,
+    `default_job_month`) or there was no job budget yet, the month moves with
+    it, on the record as part of the same amendment. A month somebody set apart
+    from the job is left alone. Asking outright for a month above the job is
+    refused, with the setting that would do what was meant.
+    """
+    out = dict(changes)
+    for job_rule, month_rule in JOB_AND_MONTH:
+        job_was = getattr(before, job_rule)
+        job_now = out.get(job_rule, job_was)
+        if month_rule in out:
+            if job_now and out[month_rule] > job_now:
+                raise ValueError(
+                    f"{month_rule} ({out[month_rule]:,}) cannot be above {job_rule} "
+                    f"({job_now:,}): with a budget for the whole job, the job's budget is "
+                    f"the money, and a month above it is never reached. To give the "
+                    f"project more room, raise {job_rule} — the month follows it.")
+            continue
+        month_was = getattr(before, month_rule)
+        if job_rule in out and job_now and (
+                not job_was or month_was == job_was or month_was > job_now):
+            out[month_rule] = job_now
+    return out
+
+
 def propose_amendment(
     session: Session,
     project_id: str,
@@ -1578,7 +1633,9 @@ def propose_amendment(
         # the document ignores extra keys, so an invented rule is stored in the
         # amendment row, shown back to the chairman, and never in force.
         raise ValueError("; ".join(invented))
-    after = effective(session, project_id).overlay(changes)  # raises if the result is invalid
+    before = effective(session, project_id)
+    changes = month_follows_job(before, changes)
+    after = before.overlay(changes)  # raises if the result is invalid
     project = session.get(Project, project_id)
     if project is not None and (problem := job_budget_problem(project.billing_mode, after)):
         raise ValueError(problem)

@@ -333,6 +333,76 @@ def job_budget(session: Session, project: Project, cons: ConstitutionDoc) -> Job
                      reserve_line=budget * (1.0 - cons.budget_reserve_ratio))
 
 
+class Wall(NamedTuple):
+    """A line at which the project pauses itself, in its billing unit.
+
+    A project has up to two: the budget for the whole job, and the month's hard
+    stop (the monthly plan × `hard_stop_multiple`). Both the janitor that pauses
+    and the Start button that resumes read them from here, so the two can never
+    disagree. On 1 December 2026 they did: a resume over the job budget was
+    accepted, then paused again within seconds, with nothing said about why.
+    """
+
+    kind: str        # "job" | "month"
+    at: float
+    spent: float
+    unit: str
+    setting: str     # the constitution rule that moves it
+
+    @property
+    def reached(self) -> bool:
+        return self.spent >= self.at
+
+    @property
+    def room(self) -> float:
+        return self.at - self.spent
+
+    def name(self) -> str:
+        return ("the budget for the whole job" if self.kind == "job"
+                else "this month's hard stop")
+
+    def says(self) -> str:
+        """The one sentence for where this wall stands and how to move it."""
+        how = (f"raise {self.setting}" if self.kind == "job"
+               else f"raise {self.setting} (the wall is it × hard_stop_multiple)")
+        if self.reached:
+            return (f"{self.name().capitalize()} is spent: {self.spent:,.0f} of "
+                    f"{self.at:,.0f} {self.unit}. To carry on, {how} above "
+                    f"{self.spent:,.0f}, then start the project.")
+        return (f"The project pauses at {self.at:,.0f} {self.unit}, {self.name()} "
+                f"({self.spent:,.0f} spent, {self.room:,.0f} left). To give it more "
+                f"room, {how}.")
+
+
+def walls(session: Session, project: Project, cons: ConstitutionDoc) -> list[Wall]:
+    """Every line at which this project pauses itself; the job's first."""
+    usd_mode = project.billing_mode == "api_key"
+    unit = "USD" if usd_mode else "tokens"
+    out: list[Wall] = []
+    job = job_budget(session, project, cons)
+    if job is not None:
+        out.append(Wall("job", job.budget, job.spent, unit,
+                        "project_usd_budget" if usd_mode else "project_token_budget"))
+    plan, _ = budget_of(project, cons)
+    if plan > 0:
+        usd, tokens = month_to_date(session, project.id)
+        out.append(Wall("month", hard_stop_of(project, cons),
+                        usd if usd_mode else float(tokens), unit,
+                        "monthly_usd_cap" if usd_mode else "monthly_token_cap"))
+    return out
+
+
+def wall_reached(session: Session, project: Project, cons: ConstitutionDoc) -> Wall | None:
+    """The wall this project is at or past, or None. A project here may not run."""
+    return next((w for w in walls(session, project, cons) if w.reached), None)
+
+
+def binding_wall(session: Session, project: Project, cons: ConstitutionDoc) -> Wall | None:
+    """The wall the project reaches first: the one with the least room left."""
+    found = walls(session, project, cons)
+    return min(found, key=lambda w: w.room) if found else None
+
+
 class DailyShare(NamedTuple):
     """Today's share of a spread job budget, and what today has spent of it."""
 

@@ -1458,7 +1458,6 @@ def file_directive(
     cited = policy.check_directive_citation(session, ctx.project, body.from_message_id)
     policy.check_directive_scope(session, cited, body.changes)
     before = effective(session, ctx.project.id).model_dump()
-    was = {key: before[key] for key in body.changes if key in before}
     try:
         amendments = propose_amendment(
             session, ctx.project.id, cited.sender_user_id,
@@ -1470,9 +1469,13 @@ def file_directive(
         raise Correctable(f"That is not a valid change to the constitution: {exc}") from exc
     if not amendments:
         raise Refusal("That directive changes nothing — the rule already reads that way.")
-    _audit_directive(session, ctx, cited, body.changes)
-    policy.confirm_directive(session, ctx.project, ctx.agent, cited, body.changes,
-                             was=was)
+    # What was filed, which can be more than what was asked: a job budget
+    # carries its monthly plan with it (`month_follows_job`). He is told all of
+    # it, with the old value beside each.
+    filed = dict(amendments[0].changes)
+    was = {key: before[key] for key in filed if key in before}
+    _audit_directive(session, ctx, cited, filed)
+    policy.confirm_directive(session, ctx.project, ctx.agent, cited, filed, was=was)
     return {
         "amendments": [{"id": a.id, "effective_at": a.effective_at.isoformat()}
                        for a in amendments],

@@ -103,7 +103,7 @@ from yaaf.runtimes.harnesses import canonical as canonical_harness
 from yaaf.runtimes.harnesses import find as find_harness
 from yaaf.runtimes.seats import choosable, class_role_refusal
 from yaaf.runtimes.seats import refusal as seat_refusal
-from yaaf.server import acting, authority, bar_reading, briefing, policy, unread
+from yaaf.server import acting, authority, bar_reading, briefing, paused, policy, unread
 from yaaf.server.api.agent import WAKE_CHANNEL
 from yaaf.server.deps import db
 from yaaf.server.identity import Person, person_auth, signed_in
@@ -3932,6 +3932,20 @@ async def regrade_goal(project_id: str, session: Session = Depends(db)) -> dict:
     }
 
 
+def _refuse_past_a_wall(session: Session, project: Project) -> None:
+    """A project at or past a budget wall does not start. The janitor would
+    pause it again on its next tick, cutting its first runs and saying nothing:
+    on 1 December 2026 a chairman pressed Start on a project past its job
+    budget, it paused within seconds, and his question to the CEO went
+    unanswered. Refused from the same check that pauses (`budget.walls`), in
+    the sentence that names what to raise."""
+    from yaaf.server import budget as budget_lib
+
+    wall = budget_lib.wall_reached(session, project, effective(session, project.id))
+    if wall is not None:
+        raise HTTPException(status_code=409, detail=wall.says())
+
+
 @router.post("/projects/{project_id}/start", dependencies=[authority.STEER])
 def start_project(project_id: str, session: Session = Depends(db)) -> dict:
     project = _get_project(session, project_id)
@@ -3943,6 +3957,7 @@ def start_project(project_id: str, session: Session = Depends(db)) -> dict:
     refuse_unrunnable_seats(session, project, _project_agents(session, project.id))
     _refuse_without_mailbox(project)
     _refuse_without_coding_key(session, project)
+    _refuse_past_a_wall(session, project)
     project.status = ProjectStatus.RUNNING
     project.status_reason = None
     # A Deliver or Operate project starts owing a plan. The chairman's words
@@ -4154,6 +4169,7 @@ def reopen_project(project_id: str, session: Session = Depends(db)) -> dict:
     # Reopening is a start like any other: the mailbox may have gone since.
     _refuse_without_mailbox(project)
     _refuse_without_coding_key(session, project)
+    _refuse_past_a_wall(session, project)
     project.status = ProjectStatus.RUNNING
     project.status_reason = None
     from yaaf.core.models import Decision
@@ -4300,6 +4316,8 @@ def boardroom_post(
     notify(session, WAKE_CHANNEL, project.id)
     # Whoever speaks has read the room up to what they said.
     unread.mark_boardroom_read(session, project, message.created_at)
+    # Paused, nothing runs to answer him; the platform says why instead.
+    paused.answer_while_paused(session, project, message)
     return {"id": message.id}
 
 
@@ -6755,6 +6773,7 @@ def say_on_review(review_id: str, body: ReviewSay, session: Session = Depends(db
         review.thread_id = message.id
     notify(session, WAKE_CHANNEL, project.id)
     unread.mark_boardroom_read(session, project, message.created_at)
+    paused.answer_while_paused(session, project, message)
     _audit(session, project.id, "review.say", "review", review.id,
            {"number": review.number, "message_id": message.id})
     return {"id": message.id, "thread_id": review.thread_id}

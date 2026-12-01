@@ -436,4 +436,7 @@ def post_boardroom_from_chairman(
     ).scalar_one_or_none()
     if chairman is not None:
         mark_boardroom_read(session, project, message.created_at, member=chairman)
+    from yaaf.server.paused import answer_while_paused
+
+    answer_while_paused(session, project, message)
     return message

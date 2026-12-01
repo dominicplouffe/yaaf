@@ -3269,6 +3269,11 @@ def slip_moves(cons: ConstitutionDoc) -> str:
 # correction — and every one of these verbs is reversible.
 
 DIRECTIVE_FIELDS = CADENCE_FIELDS
+
+#: The rules that move a budget wall (`budget.walls`). A directive touching
+#: one is said back with where the project now pauses.
+BUDGET_RULES = frozenset({"project_token_budget", "project_usd_budget",
+                          "monthly_token_cap", "monthly_usd_cap", "hard_stop_multiple"})
 DIRECTIVE_MAX_AGE_HOURS = 24
 
 # The scope verbs a directive may execute, and the fields each one needs
@@ -3546,6 +3551,15 @@ def confirm_directive(
         body = (f"Recorded as policy, effective now: **{readable}**. I took this from your "
                 f"message above and the platform enforces it from here — it is no longer "
                 f"something I have to remember between runs. Say so if I read you wrong.")
+        if set(changes or {}) & BUDGET_RULES:
+            # Which number stops the project, computed, not recalled: the
+            # check against filing the right setting is him seeing it.
+            from yaaf.core.constitution import effective
+            from yaaf.server import budget as budget_lib
+
+            wall = budget_lib.binding_wall(session, project, effective(session, project.id))
+            if wall is not None:
+                body += f" {wall.says()}"
         title = ("Reporting cadence changed" if set(changes or {}) <= DIRECTIVE_FIELDS
                  else "Settings changed on your order")
     session.add(

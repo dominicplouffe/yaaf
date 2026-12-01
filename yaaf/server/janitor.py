@@ -2768,7 +2768,8 @@ def enforce_job_budget(session: Session, project: Project, cons: ConstitutionDoc
     job = budget_lib.job_budget(session, project, cons)
     if job is None:
         return False
-    if job.spent_out:
+    reached = budget_lib.wall_reached(session, project, cons)
+    if reached is not None and reached.kind == "job":
         project.status = ProjectStatus.PAUSED
         project.status_reason = (
             f"{inbox.HARD_STOP}: the job budget is spent — {job.spent:,.0f} of "
@@ -2854,8 +2855,9 @@ def enforce_budget(session: Session, project: Project, cons: ConstitutionDoc) ->
     if budget <= 0:
         return
     hard_stop = budget_lib.hard_stop_of(project, cons)
+    reached = budget_lib.wall_reached(session, project, cons)
 
-    if spent >= hard_stop:
+    if reached is not None and reached.kind == "month":
         project.status = ProjectStatus.PAUSED
         project.status_reason = (
             f"{inbox.HARD_STOP}: {spent:,.0f} {unit} this month against a budget of "

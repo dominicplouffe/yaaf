@@ -1500,6 +1500,12 @@ def _situation(session: Session, project: Project, cons: ConstitutionDoc) -> dic
         # The monthly `budget` below still reports the month; on a project
         # with a job budget the job's is the number that ends the work.
         "job_budget": state["job_budget"],
+        # The one line that stops the project, and the setting that moves it.
+        # Two numbers can each look like "the budget" (the job's and the
+        # month's hard stop); a CEO told "nothing stops before 300M" from the
+        # month while the job's 100M paused it eleven minutes later. Quote
+        # this; when he gives the project more money, raise the setting named.
+        "pauses_at": _pauses_at(session, project, cons),
         "budget": {
             "unit": "usd" if usd_mode else "tokens",
             "spent": round(usd, 2) if usd_mode else tokens,
@@ -1546,6 +1552,13 @@ def _situation(session: Session, project: Project, cons: ConstitutionDoc) -> dic
                  "the agents that can wake for it."),
     }
 
+
+
+def _pauses_at(session: Session, project: Project, cons: ConstitutionDoc) -> str | None:
+    from yaaf.server import budget as budget_lib
+
+    wall = budget_lib.binding_wall(session, project, cons)
+    return wall.says() if wall is not None else None
 
 
 def _scoreboard_note(board: list[dict]) -> str:
