@@ -181,7 +181,9 @@ function AskAnswer({ item, others, onDone }: { item: Item; others: number; onDon
     key: item.key,
     label: `Answered: ${clip(option, 60)}`,
     path: `/admin/projects/${item.project.id}/boardroom`,
-    body: { body: `Re: “${item.title}” — ${option}` },
+    // The ask and the option go with it: a pick among the CEO's own choices is
+    // his decision, and the server reads it as one rather than parsing the line.
+    body: { body: `Re: “${item.title}” — ${option}`, ask_id: item.ask?.id, option },
     after: onDone,
   });
   const ownWords = (

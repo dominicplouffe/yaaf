@@ -51,6 +51,8 @@ from yaaf.core.models import (
     Approval,
     ApprovalKind,
     ApprovalStatus,
+    Ask,
+    AskStatus,
     AuditLog,
     AuditSample,
     AuditSampleStatus,
@@ -4253,6 +4255,12 @@ def pause_agent(agent_id: str, body: AgentPause, session: Session = Depends(db))
 class BoardroomPost(BaseModel):
     body: str = Field(min_length=1, max_length=20_000)
     thread_id: str | None = None
+    # One of an open ask's own options, picked with a click. 1 December 2026:
+    # he clicked "Put it back to done" and the word rules read the line as a
+    # hold ("leave it" is in the question's title), so the CEO asked him to say
+    # "go". A pick among the CEO's own choices is a decision by construction.
+    ask_id: str | None = None
+    option: str | None = None
 
 
 class ReadAs(BaseModel):
@@ -4312,6 +4320,8 @@ def boardroom_post(
         body=body.body,
         created_at=utcnow(),
     )
+    if body.ask_id is not None:
+        _picked(session, project, message, body.ask_id, body.option)
     session.add(message)
     notify(session, WAKE_CHANNEL, project.id)
     # Whoever speaks has read the room up to what they said.
@@ -4319,6 +4329,20 @@ def boardroom_post(
     # Paused, nothing runs to answer him; the platform says why instead.
     paused.answer_while_paused(session, project, message)
     return {"id": message.id}
+
+
+def _picked(session: Session, project: Project, message: Message, ask_id: str,
+            option: str | None) -> None:
+    """His click on one of an open ask's options: read as his approval, by him."""
+    from yaaf.server import intent
+
+    ask = session.get(Ask, ask_id)
+    if ask is None or ask.project_id != project.id or ask.status != AskStatus.OPEN:
+        raise HTTPException(status_code=409, detail="That question is no longer open.")
+    if option is None or option not in (ask.options or []):
+        raise HTTPException(status_code=422,
+                            detail="Pick one of the question's own options, or write an answer.")
+    intent.correct(message, "approval")
 
 
 class BoardroomSeen(BaseModel):

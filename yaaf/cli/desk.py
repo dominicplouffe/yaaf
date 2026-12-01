@@ -369,21 +369,24 @@ def decide(client: httpx.Client, item: Item, approve: bool, note: str = "") -> d
     return _sent(client.post(f"/admin/approvals/{item.key}/decide", json=body))
 
 
-def answer(client: httpx.Client, item: Item, text: str) -> dict:
+def answer(client: httpx.Client, item: Item, text: str, picked: bool = False) -> dict:
     """An answer is a line in the boardroom, as it is from the Inbox: the CEO
-    reads every message there, and it settles the questions asked before it."""
+    reads every message there, and it settles the questions asked before it.
+    `picked`: the text is one of the ask's own options, chosen by number, and
+    goes with the ask so the server reads it as his decision, as the Inbox does."""
     if item.type != "ask":
         raise Refused("only a question is answered this way")
     if not text.strip():
         raise Refused("An empty answer answers nothing.")
-    return say(client, item.project, f"Re: “{item.title}” — {text.strip()}")
+    pick = {"ask_id": item.key, "option": text} if picked else {}
+    return say(client, item.project, f"Re: “{item.title}” — {text.strip()}", **pick)
 
 
-def say(client: httpx.Client, project: dict, text: str) -> dict:
+def say(client: httpx.Client, project: dict, text: str, **extra) -> dict:
     if not text.strip():
         raise Refused("Nothing to say.")
     return _sent(client.post(f"/admin/projects/{project['id']}/boardroom",
-                             json={"body": text.strip()}))
+                             json={"body": text.strip(), **extra}))
 
 
 def accept_scope(client: httpx.Client, item: Item) -> list[str]:
@@ -567,7 +570,8 @@ def _act(client: httpx.Client, base: str, it: Item, key: str) -> tuple[str, bool
         return "Approved.", True
     if it.type == "ask":
         options = (it.ask or {}).get("options") or []
-        if key.isdigit() and 1 <= int(key) <= len(options):
+        picked = key.isdigit() and 1 <= int(key) <= len(options)
+        if picked:
             text = options[int(key) - 1]
         elif key == "r":
             text = typer.prompt("Your answer", default="", show_default=False)
@@ -576,7 +580,7 @@ def _act(client: httpx.Client, base: str, it: Item, key: str) -> tuple[str, bool
         if not text.strip() or not typer.confirm(f"Send “{text.strip()}” to the CEO?",
                                                  default=True):
             return "Nothing sent.", False
-        answer(client, it, text)
+        answer(client, it, text, picked=picked)
         return "Answered in the boardroom.", True
     if it.type == "scope" and key == "a":
         names = [f"{r['key']} {r['name']}" for r in it.project.get("scope_items") or []]

@@ -127,8 +127,9 @@ TALK_OPEN_PREFIXES = ("/agent/notes/", "/agent/mcp/")
 
 def waits_for_his_word(session: Session, run: Run) -> intent.Standing | None:
     """Why the talk lane may not act now, or None: his newest line is not an
-    order or an approval (yaaf.server.intent). Only the talk lane. A work run
-    is doing what was already decided, whatever he last said in the room."""
+    order or an approval (yaaf.server.intent). Only the talk lane: a work run
+    carries on with what was already decided. What he is talking about is held
+    from every run, on the decision itself (`_not_while_he_decides`)."""
     from yaaf.server.dispatcher import TALK_RUN_KINDS
 
     if run.kind not in TALK_RUN_KINDS:
@@ -653,9 +654,19 @@ def requirements_list(ctx: RunContext = Depends(run_auth),
     it from the project goal. Hidden scenarios stay hidden; this is the spec."""
     from yaaf.server.contextpack import requirement_view
 
-    return {"requirements": [requirement_view(r)
-                             for r in policy.scope_requirements(session, ctx.project.id)
-                             if r.status != RequirementStatus.CUT]}
+    rows = [requirement_view(r) for r in policy.scope_requirements(session, ctx.project.id)
+            if r.status != RequirementStatus.CUT]
+    # What the CEO would be refused on, said before it tries: the dial does
+    # not reach a requirement the chairman is talking about (`_not_while_he_decides`).
+    conversation = (intent.open_conversation(session, ctx.project.id)
+                    if ctx.agent.kind == AgentKind.CEO else None)
+    if conversation is not None:
+        for row in rows:
+            if row["key"] in conversation.named:
+                row["his_to_decide"] = (
+                    "The chairman is talking about this in the boardroom and has not "
+                    "decided it. Put what you would do to him; act on his word.")
+    return {"requirements": rows}
 
 
 class ScenarioAdd(BaseModel):
@@ -1625,6 +1636,11 @@ def scope_act(
                       status_code=403)
     cons = effective(session, ctx.project.id)
     policy.check_self_scope_action(cons, body.action)
+    named = [_requirement_by_key(session, ctx.project.id, body.action["requirement_key"]).key]
+    if body.action.get("depends_on_key"):
+        named.append(_requirement_by_key(session, ctx.project.id,
+                                         body.action["depends_on_key"]).key)
+    _not_while_he_decides(session, ctx.project.id, named)
     if body.action.get("kind") == "accept":
         policy.check_self_accept_after_delivery(session, ctx.project)
     result, detail = _execute_scope_action(
@@ -1643,6 +1659,16 @@ def scope_act(
                  "any of it, and turning the dial back is one amendment. Spend this "
                  "authority the way you would want it audited."),
     }
+
+
+def _not_while_he_decides(session: Session, project_id: str, keys: list[str]) -> None:
+    """The dial does not reach a requirement the chairman is talking about and
+    has not decided (yaaf.server.intent.open_conversation). In every run: a
+    work run reads the boardroom too, and on 1 December one acted on his
+    question because only the talk lane was held."""
+    held = intent.his_to_decide(session, project_id, keys)
+    if held is not None:
+        raise Refusal(intent.his_refusal(*held), status_code=409)
 
 
 def _disclose_self_action(session: Session, ctx: RunContext, kind: str,
@@ -2220,6 +2246,9 @@ def add_requirement_edge(
         raise Correctable(f"No requirement {missing} in this project; name one by key "
                           "(R-01) or id.", status_code=404)
     policy.check_requirement_edge(session, ctx.project, source, target)
+    # Sequencing is a plan decision like the dial's verbs, and removing an edge
+    # already is one (`unsequence`): adding one is held the same way.
+    _not_while_he_decides(session, ctx.project.id, [target.key, source.key])
     session.add(RequirementEdge(
         id=ids.new_id(ids.REQUIREMENT_EDGE),
         project_id=ctx.project.id,

@@ -300,3 +300,18 @@ def test_a_bar_gets_one_line_of_json_even_when_yaaf_is_down(monkeypatch):
     assert view["class"] == "offline" and view["text"] == cli_desk.OFFLINE_MARK, \
         "down is drawn — hollow — not hidden: hidden looked like all clear"
     assert runner.invoke(cli.app, ["signal", "--format", "count"]).exit_code == 1
+
+
+def test_picking_an_option_by_number_is_read_as_his_decision(chair):
+    """As the Inbox's click: the pick goes with the ask, so the server reads it
+    as his approval instead of parsing the line (1 December: a pick whose
+    question said "leave it" was read as a hold)."""
+    project = make_project(chair, slug="picking")
+    asked = _ask(chair, project, title="R-01: leave it open, or put it back to done?",
+                 options=["Leave it open.", "Put it back to done."])
+    item = next(i for i in cli_desk.items(_desk(chair)) if i.key == asked)
+    cli_desk.answer(chair, item, "Put it back to done.", picked=True)
+    with db_session() as session:
+        line = session.query(Message).filter(
+            Message.project_id == project["id"], Message.sender_user_id.is_not(None)).one()
+    assert (line.read_as, line.read_by) == ("approval", "chairman")

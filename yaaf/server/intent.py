@@ -401,3 +401,123 @@ def label_line(reading: Reading | None) -> dict | None:
 
 def dumps(reading: Reading | None) -> str:
     return json.dumps(label_line(reading))
+
+
+# ── what he is talking about is his ────────────────────────────────────────────
+#
+# 1 December 2026, Abani Audit v4. He asked "how can R-05 finish before R-04?"
+# and twice more after it. Each time the CEO's chat answered with a proposal
+# ("Say the word and I'll do it"), and each line of his was read as a question,
+# so the talk lane could not act. Two minutes later a work run, woken by two
+# team messages, read the boardroom, saw `"acts": false` on his line, and
+# reopened R-05 on the authority dial anyway: "You asked the same question twice
+# and the change is reversible." The talk lane's gate bound only the talk lane,
+# and the dial cannot tell a decision the CEO came to on its own from one he is
+# in the middle of making.
+#
+# So the line is drawn on the decision, not on the run. A requirement named in
+# the conversation he has open is his while it is open, in every run: the dial
+# does not reach it. The conversation opens with his first line since his last
+# one that acts (an order or an approval) and holds those lines, the threads
+# they sit in, and the CEO's answers filed under them. It closes when a line of
+# his acts — then his word is what the CEO executes, by directive, citing it —
+# or, for what an ask put to him, when the ask's window passes unanswered: its
+# default was written before the wait, told to him, and is the CEO's to carry
+# out. Nothing else closes it; there is no clock on his attention.
+
+#: A requirement as the platform names it everywhere it shows one.
+_KEY_IN_TEXT = re.compile(r"\bR-(\d{1,4})\b", re.IGNORECASE)
+#: How far back his lines are walked to find the last one that acts.
+_WALK = 200
+
+
+@dataclass(frozen=True)
+class Open:
+    """The conversation he has open, and what it names."""
+    since: Message                 # his first line since his last that acts
+    named: dict[str, Message]      # requirement key → the line that named it first
+
+
+def _keys(text: str) -> list[str]:
+    return [f"R-{int(n):02d}" for n in _KEY_IN_TEXT.findall(text or "")]
+
+
+def _acts_as_stored(message: Message) -> bool:
+    """An older line's reading as kept, or the word rules where none was kept:
+    reading every old line on a model to find the window is not worth a call."""
+    reading = stored(message) or rules(message.body)
+    return reading.acts
+
+
+def open_conversation(session: Session, project_id: str) -> Open | None:
+    """What he is talking about and has not decided, or None."""
+    from yaaf.core.models import Ask
+
+    channel_id = _boardroom_id(session, project_id)
+    if channel_id is None:
+        return None
+    his = list(session.execute(
+        select(Message).where(Message.channel_id == channel_id,
+                              Message.sender_user_id.is_not(None))
+        .order_by(Message.created_at.desc(), Message.id.desc()).limit(_WALK)
+    ).scalars())
+    if not his:
+        return None
+    # The newest is read the way every gate reads it, and the reading kept:
+    # the refusal this feeds rolls the request back, and the reading with it.
+    if standing(session, project_id, keep=True).acts:
+        return None
+    window: list[Message] = []
+    for line in his:
+        if line is not his[0] and _acts_as_stored(line):
+            break
+        window.append(line)
+    window.reverse()
+    since = window[0]
+    roots = {line.thread_id or line.id for line in window}
+    said = list(session.execute(
+        select(Message).where(
+            Message.channel_id == channel_id,
+            (Message.id.in_(roots))
+            | (Message.thread_id.in_(roots) & (Message.created_at >= since.created_at))
+            | (Message.id.in_([line.id for line in window])))
+        .order_by(Message.created_at, Message.id)
+    ).scalars())
+    named: dict[str, Message] = {}
+    for message in said:
+        for key in _keys(message.body):
+            named.setdefault(key, message)
+    # An ask whose window passed while he spoke of other things: the default
+    # it named is the CEO's to carry out, so what it named is released.
+    lapsed = session.execute(
+        select(Ask).where(Ask.project_id == project_id, Ask.lapsed_at.is_not(None),
+                          Ask.answered_at.is_(None),
+                          Ask.lapsed_at >= since.created_at)
+    ).scalars()
+    for ask in lapsed:
+        for key in _keys(" ".join((ask.title, ask.body, ask.default_action))):
+            named.pop(key, None)
+    return Open(since, named) if named else None
+
+
+def his_to_decide(session: Session, project_id: str, keys: list[str]) -> tuple[str, Message] | None:
+    """The first of these requirement keys his open conversation names, with
+    the line that named it, or None."""
+    conversation = open_conversation(session, project_id)
+    if conversation is None:
+        return None
+    for key in keys:
+        if key in conversation.named:
+            return key, conversation.named[key]
+    return None
+
+
+def his_refusal(key: str, line: Message) -> str:
+    """What the dial is told when the decision is his."""
+    opening = " ".join((line.body or "").split()[:14])
+    return (f"Not done. {key} is in the conversation the chairman has open in the boardroom "
+            f"(\"{opening} …\"), and he has not decided it. While he is talking about it, "
+            f"{key} is his decision, not the dial's, in every run. Put it to him: what you "
+            "would do and why, as an ask with a deadline and a default (ask_chairman). When "
+            "he says go, file it as a directive citing his message. If the ask's window "
+            "passes with no answer, its default is yours to carry out.")

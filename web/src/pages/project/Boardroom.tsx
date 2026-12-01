@@ -230,7 +230,7 @@ function QuestionCard({ ask, projectId, ceoFirst, onOwnWords }: {
     key: ask.id,
     label: `Answered: ${clip(option, 60)}`,
     path: `/admin/projects/${projectId}/boardroom`,
-    body: { body: `Re: “${ask.title}” — ${option}` },
+    body: { body: `Re: “${ask.title}” — ${option}`, ask_id: ask.id, option },
   });
   return (
     <div className="cr-q" role="group" aria-label={`Question from ${ceoFirst}: ${ask.title}`}>

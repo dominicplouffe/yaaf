@@ -33,6 +33,7 @@ from yaaf.core import ids
 from yaaf.core.models import (
     Agent,
     Approval,
+    Ask,
     AuditLog,
     Commitment,
     Evidence,
@@ -127,7 +128,14 @@ def _when(value) -> datetime:
         "type": "object",
         "properties": {"project": PROJECT_ARG,
                        "body": {"type": "string", "description": "What to say"},
-                       "thread_id": {"type": "string", "description": "Reply in a thread"}},
+                       "thread_id": {"type": "string", "description": "Reply in a thread"},
+                       "ask_id": {"type": "string", "description": (
+                           "Answering one of the CEO's open questions by picking one of "
+                           "its options: the question's id. Goes with `option`.")},
+                       "option": {"type": "integer", "minimum": 1, "description": (
+                           "Which of that question's options he picked, counting from 1. "
+                           "A pick is read as his decision; words of his own are read "
+                           "for what they say.")}},
         "required": ["project", "body"],
         "additionalProperties": False,
     },
@@ -138,8 +146,22 @@ def boardroom_say(principal: Principal, session: Session, arguments: dict) -> di
     two calls. What it says is recorded either way."""
     project = resolve_project(session, principal, required(arguments, "project"))
     body = required(arguments, "body")
+    ask_id, picked = arguments.get("ask_id"), None
+    if ask_id is not None:
+        # The options reach the client wrapped and cut (tools_read), so the
+        # pick travels as a number and is turned back into the CEO's own words here.
+        ask = session.get(Ask, ask_id)
+        options = (ask.options or []) if ask is not None and ask.project_id == project.id else []
+        number = arguments.get("option")
+        if not isinstance(number, int) or not 1 <= number <= len(options):
+            raise ToolRefusal(f"option must be a number from 1 to {len(options)}, one of "
+                              "that question's options." if options else
+                              "That question has no options to pick from here; answer in "
+                              "your own words without ask_id.")
+        picked = options[number - 1]
     result = _call(principal, admin.boardroom_post, project_id=project.id,
-                   body=admin.BoardroomPost(body=body, thread_id=arguments.get("thread_id")),
+                   body=admin.BoardroomPost(body=body, thread_id=arguments.get("thread_id"),
+                                            ask_id=ask_id, option=picked),
                    session=session)
     return _record(session, principal, project.id, "boardroom_say",
                    {"project": project.slug, "body": body},
