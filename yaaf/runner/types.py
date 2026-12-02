@@ -100,7 +100,9 @@ class RunResult:
     plan: dict | None = None
     #: How a failed run failed, as the harness classified it: "auth" (the
     #: credential is dead — the daemon pauses on three in a row), "transient",
-    #: or "fatal". None when the run did not fail or the harness could not say.
+    #: or "fatal"; or, from the host, "launch" (the sandbox could not be
+    #: started at all — sandbox.LaunchRefused — and is not retried). None when
+    #: the run did not fail or the harness could not say.
     error_kind: str | None = None
     # Success checks only:
     check_exit_code: int | None = None

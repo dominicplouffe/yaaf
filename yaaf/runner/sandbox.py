@@ -52,6 +52,35 @@ CREDENTIALS_MOUNT = "/run/yaaf"
 CREDENTIALS_TMPFS = {CREDENTIALS_MOUNT: "rw,noexec,nosuid,size=8m,mode=1777"}
 
 
+#: Linux's MAX_ARG_STRLEN: no single NAME=value (with its NUL) a process is
+#: started with may be longer. Docker does not check it; the container is
+#: created and dies at exec with status 255 and one line, "argument list too
+#: long", which says nothing about which variable or why.
+EXEC_VAR_LIMIT = 128 * 1024
+
+
+class LaunchRefused(RuntimeError):
+    """A sandbox this runner will not start, because it could not start: the
+    same inputs fail the same way on every attempt, so it is not retried."""
+
+
+def check_launchable(env: dict[str, str] | None) -> None:
+    """Refuse, by name, an environment the kernel would refuse at exec.
+
+    1 December 2026: a plugin's skills rode in one variable, grew to 133 KB,
+    and for three hours every container of the project died before its first
+    line ran: runs retried into it, the chat session restarted into it, and
+    the boardroom told the chairman a new session would pick his message up.
+    What is large now travels as a staged file (backends.agent_sdk.
+    stage_permissions); this is the line for whatever grows next."""
+    for name, value in (env or {}).items():
+        size = len(name.encode()) + 1 + len(str(value).encode())
+        if size >= EXEC_VAR_LIMIT:
+            raise LaunchRefused(
+                f"not started: the sandbox variable {name} is {size:,} bytes, and Linux "
+                f"will not start a process handed one over {EXEC_VAR_LIMIT // 1024} KiB")
+
+
 def _stack_labels(extra: dict | None = None) -> dict:
     return {STACK_LABEL: settings().stack, **(extra or {})}
 
@@ -180,6 +209,7 @@ def run_agent(*, workspace_dir: str, env: dict[str, str], timeout_s: int,
               stop_event=None, entrypoint: str = "sandbox_entry.py") -> tuple[int, str]:
     """Run an agent where this runner's sandbox mode says: a container, or a
     bubblewrap jail on the host. Same inputs, same exit codes, same logs."""
+    check_launchable(env)
     if getattr(settings(), "sandbox_mode", "docker") == "host":
         from yaaf.runner import host_jail
 
@@ -296,6 +326,7 @@ def start_chat_container(*, project_id: str, run_id: str, name: str,
 
     Host mode holds the same session in a jail that stays up (host_jail).
     """
+    check_launchable(env)
     if getattr(settings(), "sandbox_mode", "docker") == "host":
         from yaaf.runner import host_jail
 

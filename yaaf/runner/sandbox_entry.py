@@ -62,7 +62,6 @@ TASK_BUDGET = int(os.environ.get("YAAF_TASK_BUDGET", "0") or 0)
 # 2026-11-11, where cache writes were 40% of all spend. Work runs only — a chat
 # session idles between messages, and that is what the hour is for.
 CLAUDE_WORK_ENV = {"FORCE_PROMPT_CACHING_5M": "1"}
-PERMS = json.loads(os.environ.get("YAAF_TOOL_PERMISSIONS", "{}"))
 # The model's row from yaaf's catalog, which this file cannot import: its price
 # (USD per million tokens; null for a model the catalog does not list) and what
 # the API accepts for it. Every run is priced by the first, whoever bills it.
@@ -80,6 +79,24 @@ SEARCH_KEY_ENV = "YAAF_SEARCH_KEY"
 
 WORKSPACE = Path("/workspace")
 STAGING = Path("/workspace/.yaaf")
+
+
+def _permissions() -> dict:
+    """What this run may do, as the host staged it beside the prompt.
+
+    A file, never the environment: Linux refuses to start a process handed any
+    one variable over 128 KiB, and the skills ride in here, body and all. On
+    1 December 2026 a plugin's fifteen skills grew to 133 KB and every
+    container of its project died at exec, "argument list too long", before a
+    line of this file ran. The variable is still read when no file is staged:
+    that is how a test imports this module with permissions of its own."""
+    staged = STAGING / f"tool_permissions-{RUN_ID}.json"
+    if staged.exists():
+        return json.loads(staged.read_text())
+    return json.loads(os.environ.get("YAAF_TOOL_PERMISSIONS", "{}"))
+
+
+PERMS = _permissions()
 #: Mirrors MAX_ARTIFACT_BYTES in server/api/agent.py, checked here so an
 #: oversize file is refused before it is read and base64-encoded.
 ARTIFACT_MAX_BYTES = 100 * 1024 * 1024

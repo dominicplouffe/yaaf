@@ -2297,7 +2297,8 @@ class Run(Base):
     # project's billing mode as they always did.
     paid_in: Mapped[str | None] = mapped_column(String(8))
     # How a failed run failed, as its harness classified it: "auth" |
-    # "transient" | "fatal". Kept on the row because the credential-failure
+    # "transient" | "fatal" — or "launch", the host's: the sandbox could not
+    # be started at all, so the run is not retried. Kept on the row because the credential-failure
     # pause reads the last three runs, not just this one.
     error_kind: Mapped[str | None] = mapped_column(String(16))
     # Did this run change anything? Incremented by the API layer on every

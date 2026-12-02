@@ -18,6 +18,7 @@ import logging
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
 from pathlib import Path
 
 from sqlalchemy import select
@@ -1573,7 +1574,8 @@ def _clear_staged_inputs(job: RunJob) -> None:
     accumulate one pair per run in a workspace that lives as long as the
     project. Best-effort: never fails a finalize."""
     staging = Path(job.workspace_dir) / ".yaaf"
-    for name in (f"system_prompt-{job.run_id}.txt", f"context-{job.run_id}.json"):
+    for name in (f"system_prompt-{job.run_id}.txt", f"context-{job.run_id}.json",
+                 f"tool_permissions-{job.run_id}.json"):
         try:
             (staging / name).unlink(missing_ok=True)
         except Exception:
@@ -1638,6 +1640,33 @@ def _reached_a_model(run: Run) -> bool:
     return bool(run.produced or run.tokens_in or run.tokens_out)
 
 
+#: One alarm per project in this window: every wake of every seat fails the
+#: same way, and he needs telling once, not once a run.
+CANNOT_LAUNCH_QUIET = timedelta(hours=6)
+
+
+def _say_cannot_launch(session: Session, run: Run) -> None:
+    """Tell the chairman his project's sandboxes cannot start, and why."""
+    project = session.get(Project, run.project_id)
+    if project is None:
+        return
+    told = session.execute(
+        select(Run.id).where(Run.project_id == run.project_id, Run.id != run.id,
+                             Run.error_kind == "launch",
+                             Run.finished_at >= utcnow() - CANNOT_LAUNCH_QUIET).limit(1)
+    ).first()
+    if told is not None:
+        return
+    from yaaf.server.notify import Attention, chairman_notify
+
+    chairman_notify(
+        session, project, "Agents cannot start",
+        f"No agent on {project.name} can start, so nothing is being worked on. "
+        f"The runner refused to launch its sandbox: {run.summary}. This is yaaf's to "
+        "fix, not the agents'; nothing is retried until it is.",
+        attention=Attention.ALARM)
+
+
 def _retry_failed_run(session: Session, run: Run) -> None:
     """A failed run consumed its trigger (notices marked read, suggestions
     marked read, message cursors advanced) without a model ever acting on it.
@@ -1664,6 +1693,14 @@ def _retry_failed_run(session: Session, run: Run) -> None:
         suggestion.consumed_at = None
         suggestion.consumed_by_run_id = None
 
+    if run.error_kind == "launch":
+        # The sandbox could not be started, and nothing about a second attempt
+        # differs: no model saw the wake, so its mail is unread again, and the
+        # chairman is told the project cannot run rather than left to find out.
+        give_back_reads(session, run.agent_id, wake_read_from(session, run))
+        _say_cannot_launch(session, run)
+        log.warning("run %s could not be started; not retrying: %s", run.id, run.summary)
+        return
     if run.attempt >= MAX_RUN_ATTEMPTS:
         # The retries re-showed the wake's mail; giving up must not keep it
         # marked read by nobody. Where a model did act on some attempt, it

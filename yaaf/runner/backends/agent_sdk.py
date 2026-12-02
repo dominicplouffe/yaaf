@@ -65,12 +65,25 @@ def stage_skills(workspace: Path, specs: list) -> None:
             path.chmod(0o777 if path.is_dir() else 0o666)
 
 
+def stage_permissions(staging: Path, run_id: str, permissions: dict) -> None:
+    """What the run may do, staged as a file the entry script reads at start
+    (sandbox_entry._permissions). Not an environment variable: the skills ride
+    in here with their full bodies, and Linux will not start a process handed
+    one variable over 128 KiB — a plugin's skills crossed it and every
+    container of its project died at exec. Written by the host before every
+    launch, so a file an agent planted under this name is overwritten, the
+    same as the prompt beside it."""
+    path = staging / f"tool_permissions-{run_id}.json"
+    path.write_text(json.dumps(permissions or {}))
+    path.chmod(0o666)
+
+
 class SandboxBackend:
     def __init__(self, entrypoint: str = "sandbox_entry.py"):
         self.entrypoint = entrypoint
 
     def execute(self, job: RunJob, stop_event=None) -> RunResult:
-        from yaaf.runner.sandbox import run_agent
+        from yaaf.runner.sandbox import LaunchRefused, run_agent
 
         workspace = Path(job.workspace_dir)
         staging = workspace / ".yaaf"
@@ -93,6 +106,7 @@ class SandboxBackend:
         if result_path.exists():
             result_path.unlink()
         stage_skills(workspace, (job.tool_permissions or {}).get("skills") or [])
+        stage_permissions(staging, job.run_id, job.tool_permissions)
 
         env = {
             "YAAF_RUN_ID": job.run_id,
@@ -105,14 +119,16 @@ class SandboxBackend:
             "YAAF_PRICE": json.dumps(job.price) if job.price else "",
             "YAAF_MODEL_FLAGS": json.dumps(job.model_flags or {}),
             "YAAF_PROVIDER": json.dumps(job.provider_spec or {}),
-            "YAAF_TOOL_PERMISSIONS": json.dumps(job.tool_permissions),
             "YAAF_AGENT_KIND": job.agent_kind,
             **job.billing_env,
         }
-        exit_code, logs = run_agent(
-            workspace_dir=str(workspace), env=env, timeout_s=job.timeout_s,
-            stop_event=stop_event, entrypoint=self.entrypoint,
-        )
+        try:
+            exit_code, logs = run_agent(
+                workspace_dir=str(workspace), env=env, timeout_s=job.timeout_s,
+                stop_event=stop_event, entrypoint=self.entrypoint,
+            )
+        except LaunchRefused as refused:
+            return RunResult(ok=False, summary=str(refused), error_kind="launch")
 
         if result_path.exists():
             try:

@@ -44,6 +44,7 @@ from yaaf.core.models import (
 )
 from yaaf.core.tokens import mint
 from yaaf.runner import sandbox
+from yaaf.runner.backends.agent_sdk import stage_permissions, stage_skills
 from yaaf.runner.daemon import (
     _billing_env,
     _data_source_prompt,
@@ -145,6 +146,22 @@ def _supervise_one(project_id: str) -> None:
     try:
         sandbox.start_chat_container(**launch)
         log.info("chat session started (%s)", run_id)
+    except sandbox.LaunchRefused as refused:
+        # Refused before Docker was asked: the same inputs fail every start, so
+        # the run is ended and he is told the CEO cannot start, not that a new
+        # session is on its way. The start-rate backstop paces the next try,
+        # which succeeds as soon as what was refused is fixed.
+        log.warning("chat session for run %s refused: %s", run_id, refused)
+        with db_session() as session:
+            run = session.get(Run, run_id)
+            if run is not None and run.status == RunStatus.RUNNING:
+                run.status = RunStatus.FAILED
+                run.finished_at = utcnow()
+                run.summary = str(refused)[:4000]
+                run.error_kind = "launch"
+                project = session.get(Project, run.project_id)
+                if project is not None:
+                    say_session_broke(session, project, str(refused), cannot_start=True)
     except Exception as exc:
         log.warning("chat container failed to start for run %s", run_id, exc_info=True)
         with db_session() as session:
@@ -347,7 +364,8 @@ def _end_session(session: Session, project: Project, live_run: Run | None,
     log.info("chat session for %s ended: %s", project.slug, why)
 
 
-def say_session_broke(session: Session, project: Project, why: str) -> None:
+def say_session_broke(session: Session, project: Project, why: str,
+                      *, cannot_start: bool = False) -> None:
     """Tell the boardroom when a session dies with the chairman mid-question.
 
     Every abnormal end wrote its forensics to `run.summary` and stopped there,
@@ -366,13 +384,26 @@ def say_session_broke(session: Session, project: Project, why: str) -> None:
     last_ceo, last_chairman = policy.boardroom_turns(session, boardroom.id, ceo.id)
     if last_chairman is None or (last_ceo is not None and last_ceo >= last_chairman):
         return  # nobody is waiting on an answer
+    body = (f"_The CEO cannot start ({why}). It will not answer you until this is "
+            "fixed, and this is yaaf's to fix, not the CEO's._" if cannot_start else
+            f"_The CEO's session ended before it could answer you ({why}). "
+            "A new session is starting and will pick your message up — you do not "
+            "need to repeat it._")
+    # Once per line of his. A session that dies on every start said this 24
+    # times under one question on 1 December, each time promising an answer
+    # that could not come; the first said everything the rest did.
+    said = session.execute(
+        select(Message.id).where(Message.channel_id == boardroom.id,
+                                 Message.sender_agent_id.is_(None),
+                                 Message.sender_user_id.is_(None),
+                                 Message.created_at > last_chairman,
+                                 Message.body.startswith(body[:24])).limit(1)
+    ).first()
+    if said is not None:
+        return
     session.add(Message(
         id=ids.new_id(ids.MESSAGE), project_id=project.id, channel_id=boardroom.id,
-        sender_agent_id=None, sender_user_id=None,
-        body=(f"_The CEO's session ended before it could answer you ({why}). "
-              "A new session is starting and will pick your message up — you do not "
-              "need to repeat it._"),
-        created_at=utcnow(),
+        sender_agent_id=None, sender_user_id=None, body=body, created_at=utcnow(),
     ))
     log.warning("boardroom left unanswered in %s: %s", project.slug, why)
 
@@ -501,6 +532,15 @@ def _prepare_session(session: Session, project: Project, ceo: Agent) -> tuple[di
     refresh_mirror(session, project)   # a factory's /project is main, as of now
     _materialize_mail(session, project, project_tree)
     (staging / "system_prompt.txt").write_text(job.system_prompt)
+    # Keyed by run like a work run's, which is what the entry script reads; a
+    # restarted session's old file is swept so the scratch holds one.
+    for stale in staging.glob("tool_permissions-*.json"):
+        stale.unlink(missing_ok=True)
+    stage_permissions(staging, run.id, job.tool_permissions)
+    # And the skills themselves, where a work run puts them: the entry script
+    # allowlists them by name, and a name with no SKILL.md behind it is dark —
+    # the boardroom CEO was handed the plugin's playbook and could not open it.
+    stage_skills(workspace, job.tool_permissions.get("skills") or [])
     # A resident session has no context.json — stash the prompt at start so the
     # chairman can see what the session was primed with. Best-effort.
     run.context_path = stash_context_doc(run.id, job.system_prompt, {
@@ -520,7 +560,6 @@ def _prepare_session(session: Session, project: Project, ceo: Agent) -> tuple[di
         "YAAF_PRICE": json.dumps(job.price) if job.price else "",
         "YAAF_MODEL_FLAGS": json.dumps(job.model_flags or {}),
         "YAAF_PROVIDER": json.dumps(job.provider_spec or {}),
-        "YAAF_TOOL_PERMISSIONS": json.dumps(job.tool_permissions),
         # Stated rather than left to the default. This lane only ever runs the
         # CEO (chat._resident_ceo refuses anything else), so the surface is the
         # same either way today — but a lane that silently relied on the
