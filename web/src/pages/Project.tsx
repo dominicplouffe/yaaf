@@ -115,6 +115,59 @@ function LifecycleConfirm({
   );
 }
 
+/** A project stopped before the question was asked at stopping, or stopped
+    with the answer "keep it". Typing the name is the same bar stop sets: this
+    is the half of stopping that removes something. */
+function DeleteWorkspaceConfirm({
+  projectName, onConfirm, onCancel,
+}: {
+  projectName: string;
+  onConfirm: () => Promise<void>;
+  onCancel: () => void;
+}) {
+  const [typed, setTyped] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  return (
+    <div className="card" style={{ margin: "12px 0" }}>
+      <strong>Delete the workspace of {projectName}?</strong>
+      <p className="help" style={{ margin: "4px 0 8px" }}>
+        Removes the team's working files and code checkouts from this server, right away, to free
+        disk space. Anything not published as a deliverable or pushed to GitHub is gone for good.
+        Your results, published files and history stay here to read.
+      </p>
+      <input
+        autoFocus
+        value={typed}
+        aria-label={`Type ${projectName} to confirm`}
+        placeholder={`Type ${projectName} to confirm`}
+        onChange={(e) => setTyped(e.target.value)}
+      />
+      {error && <div className="error">{error}</div>}
+      <div className="actions">
+        <button
+          className="danger"
+          disabled={busy || typed.trim() !== projectName}
+          onClick={async () => {
+            setBusy(true);
+            setError(null);
+            try {
+              await onConfirm();
+            } catch (e) {
+              setError((e as Error).message);
+              setBusy(false);
+            }
+          }}
+        >
+          Delete workspace
+        </button>
+        <button onClick={onCancel}>Keep it</button>
+      </div>
+    </div>
+  );
+}
+
 /** The first sentence of the goal, as an identity line. The full brief used to
     render in full above every tab — 400-odd pixels of prose the reader had
     already read, repainted on every navigation. It is one click away now. */
@@ -188,7 +241,7 @@ function Moved({ to, deep }: {
 export default function ProjectPage() {
   const frame = useProjectFrame();
   const location = useLocation();
-  const [confirming, setConfirming] = useState<"pause" | "stop" | null>(null);
+  const [confirming, setConfirming] = useState<"pause" | "stop" | "delete" | null>(null);
 
   const ctx = frame?.ctx ?? null;
 
@@ -206,7 +259,19 @@ export default function ProjectPage() {
 
       <StandingNotice dash={dash} />
 
-      {confirming && (
+      {confirming === "delete" && (
+        <DeleteWorkspaceConfirm
+          projectName={dash.name}
+          onCancel={() => setConfirming(null)}
+          onConfirm={async () => {
+            // Stop, again: on a stopped project it changes nothing but this.
+            await post(`/admin/projects/${projectId}/stop`, { delete_workspace: true });
+            setConfirming(null);
+            ctx.reload();
+          }}
+        />
+      )}
+      {confirming && confirming !== "delete" && (
         <LifecycleConfirm
           action={confirming}
           projectName={dash.name}
@@ -246,6 +311,7 @@ export default function ProjectPage() {
       <Routes>
         <Route index element={
           <Overview ctx={ctx} onPause={() => setConfirming("pause")} onStop={() => setConfirming("stop")}
+            onDeleteWorkspace={() => setConfirming("delete")}
             goalLead={goalLead(dash.goal)} />
         } />
         <Route path="team" element={<TeamPage ctx={ctx} />} />
