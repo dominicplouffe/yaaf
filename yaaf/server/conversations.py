@@ -65,6 +65,39 @@ _HANDOFF = re.compile(
 _TASK_ID = re.compile(r"\btask_[0-9a-z]{8,}\b")
 _REQ_KEY = re.compile(r"\bR-\d{2,3}\b")
 _MENTION = re.compile(r"@([A-Za-z][\w-]{1,40})")
+#: "Ash: pull request 2139 is ready…", "Ash and Kai, over to you": the names
+#: before the first colon or comma, the way agents actually address each other.
+_SALUTATION = re.compile(r"^\s*([A-Z][\w-]*(?:\s*(?:,|&|\band\b)\s*[A-Z][\w-]*)*)\s*[:,]")
+#: What a handoff and its pickup both name: a pull request or issue number, a
+#: commit, a task, a requirement.
+_POINTER = re.compile(r"(?<![\w.])#?(\d{3,6}|[0-9a-f]{7,40}|task_[0-9a-z]{8,}|R-\d{2,3})\b")
+
+
+def _addressees(body: str, people: dict[str, dict]) -> list[str]:
+    """The agents a message is addressed to, by @mention or by salutation."""
+    by_name = {p["name"].lower(): aid for aid, p in people.items()}
+    named = list(_MENTION.findall(body))
+    if (salutation := _SALUTATION.match(body)) is not None:
+        named += re.split(r"\s*(?:,|&|\band\b)\s*", salutation.group(1))
+    return list(dict.fromkeys(by_name[n.lower()] for n in named if n.lower() in by_name))
+
+
+def _pointers(body: str) -> set[str]:
+    return {p.lower() for p in _POINTER.findall(body)}
+
+
+def _picked_up(root: Message, addressed: list[str], rows: list[Message]) -> bool:
+    """Whether someone it was handed to took it up anywhere: a message of
+    theirs after it that names the same pull request, commit, task or goal.
+    2 December, clio-idx-sentry: Ravi handed #2139 to Ash in Leadership; Ash
+    returned it with a fix 70 minutes later and signed it within two hours,
+    in the build thread. The check read only replies under Ravi's line, so the
+    Channels page said the handoff was missed, for good."""
+    pointers = _pointers(root.body)
+    if not addressed or not pointers:
+        return False
+    return any(m.sender_agent_id in addressed and m.created_at > root.created_at
+               and pointers & _pointers(m.body) for m in rows)
 
 
 def _aware(dt: datetime | None) -> datetime | None:
@@ -158,10 +191,16 @@ def view(session: Session, project: Project, *, days: int = 14) -> dict:
         repliers = [s for s in speakers[1:] if s and s != starter]
         start, last = _aware(root.created_at), _aware(msgs[-1].created_at)
 
-        # Who has not read the last word, among the room's agents who did not say it.
+        # Who has not read the last word, among the room's agents who did not
+        # say it — the ones it was addressed to, when it names them: a line
+        # for Ash is not Mo's to read, and listing Mo as having missed it sent
+        # the chairman to the wrong seat.
+        addressed = [a for a in _addressees(root.body, people) if a != root.sender_agent_id]
         unread, read = [], []
         if not boardroom:
             for aid in members.get(cid, []):
+                if addressed and aid not in addressed:
+                    continue
                 if aid == msgs[-1].sender_agent_id:
                     continue
                 cursor = cursors.get((aid, cid))
@@ -194,7 +233,7 @@ def view(session: Session, project: Project, *, days: int = 14) -> dict:
             outcome = "frozen"
         elif out_tasks:
             outcome = "handoff"
-        elif repliers:
+        elif repliers or (handoff_said and _picked_up(root, addressed, rows)):
             outcome = "answered"
         elif handoff_said and now - last > HANDOFF_GRACE and not boardroom:
             outcome = "stuck"
@@ -204,9 +243,7 @@ def view(session: Session, project: Project, *, days: int = 14) -> dict:
         def name(s: str | None) -> str:
             return "You" if s == "you" else people.get(s, {}).get("name", "Someone")
 
-        mentions = [w for w in _MENTION.findall(root.body)
-                    if any(p["name"].lower() == w.lower() for p in people.values())]
-        to = (mentions[0] if mentions
+        to = (name(addressed[0]) if addressed
               else "Everyone" if room_name.get(cid) == "Leadership" and starter == project_ceo(agents)
               else room_name.get(cid))
         convs.append({

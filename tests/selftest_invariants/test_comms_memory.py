@@ -421,3 +421,40 @@ def test_a_solo_team_room_refuses_posts_because_nobody_reads_it(client):
         json={"channel_id": leadership, "body": "my task is stuck and I need help"},
         headers=bearer(solo_token),
     ).status_code == 200
+
+
+def test_a_pair_that_publishes_while_it_talks_is_not_frozen(client):
+    """2 December, clio-idx-sentry: two agents settled who opens which pull
+    request slot at midnight, the platform's gate holding every claim until
+    then, while one of them published seven files. No task could move, so the
+    breaker read six messages as a loop and froze the thread. A file put down
+    is work landing, the same as a task moving."""
+    from tests.conftest import finish_runs
+    from yaaf.core import ids
+    from yaaf.core.db import db_session
+    from yaaf.core.models import Artifact, Message
+    from yaaf.server.dispatcher import dispatch_once
+
+    project = make_project(client, constitution={"pair_breaker_messages": 4})
+    team_room = channel_of(client, project["id"], "team", project["teams"][0]["id"])
+    _, lead_token = live_token(project["id"], agent_by_name(project, "Lead"))
+    _, emp_token = live_token(project["id"], agent_by_name(project, "Emp2"))
+    root = client.post("/agent/messages", json={"channel_id": team_room,
+                                                "body": "push your trio to scratch"},
+                       headers=bearer(lead_token)).json()
+    with db_session() as session:
+        session.add(Artifact(id=ids.new_id(ids.ARTIFACT), project_id=project["id"],
+                             name="opener-state-v6.md", version=1, sha256="0" * 64,
+                             size_bytes=1, storage_key="k", uri="u",
+                             published_by_agent_id=agent_by_name(project, "Lead")))
+    for i, token in enumerate([emp_token, lead_token, emp_token], start=1):
+        assert client.post("/agent/messages", json={"channel_id": team_room,
+                                                     "body": f"slot note {i}",
+                                                     "thread_id": root["id"]},
+                           headers=bearer(token)).status_code == 200
+
+    finish_runs(project["id"])
+    with db_session() as session:
+        dispatch_once(session)
+    with db_session() as session:
+        assert session.get(Message, root["id"]).frozen_at is None

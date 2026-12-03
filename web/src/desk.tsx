@@ -367,7 +367,7 @@ export function itemsFor(p: DeskProject, reload: () => void): Item[] {
           a loop.
         </>
       ),
-      consequence: "Those agents stay stuck until you unfreeze the thread.",
+      consequence: "Nobody can post in that thread, and nothing in it wakes anyone, until you unfreeze it. The two agents keep working everywhere else.",
       to: `${to}/details/activity/messages`, toLabel: "Review the thread",
     });
   }

@@ -139,3 +139,41 @@ def test_each_agent_says_why_it_has_not_read_its_mail(client):
     _say(on, team, "Lead", "Can you check the totals?", ago=timedelta(hours=3))
     (emp2,) = [a for a in _view(client, on)["agents"] if a["name"] == "Emp2"]
     assert emp2["fault"] is True and "should have woken up" in emp2["why"]
+
+
+def test_a_handoff_by_salutation_names_only_who_it_was_for(client):
+    """"Ash: pull request 2139 is ready for your signature" was shown as handed
+    to the whole room, with two seats it was never for listed as having
+    missed it."""
+    project = make_project(client)
+    team = channel_of(client, project["id"], "team")
+    root = _say(project, team, "Lead", "Emp2: pull request 2139 is ready for your signature "
+                "on head 1a9f7a442.", ago=timedelta(hours=5))
+
+    c = _conv(_view(client, project), root)
+    assert c["outcome"] == "stuck"
+    assert c["to"] == "Emp2"
+    assert c["unread"] == ["Emp2"]
+
+
+def test_a_handoff_taken_up_in_another_thread_is_answered(client):
+    """Ash took #2139 up in the build thread, returned it with a fix and signed
+    it; the Leadership line that handed it over still said nobody had."""
+    project = make_project(client)
+    team = channel_of(client, project["id"], "team")
+    root = _say(project, team, "Lead", "Emp2: pull request 2139 is ready for your signature "
+                "on head 1a9f7a442.", ago=timedelta(hours=5))
+    _say(project, team, "Emp2", "Both re-read: #2139 returned at 2d0ea3f83 with the one fix "
+         "it needs.", ago=timedelta(hours=4))
+
+    assert _conv(_view(client, project), root)["outcome"] == "answered"
+
+
+def test_someone_else_naming_it_is_not_a_pickup(client):
+    project = make_project(client)
+    team = channel_of(client, project["id"], "team")
+    root = _say(project, team, "Emp2", "Lead: pull request 2139 is ready for you.",
+                ago=timedelta(hours=5))
+    _say(project, team, "Emp2", "Still waiting on 2139.", ago=timedelta(hours=4))
+
+    assert _conv(_view(client, project), root)["outcome"] == "stuck"

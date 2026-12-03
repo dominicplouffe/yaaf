@@ -2560,7 +2560,38 @@ def _breaker_trips(
         select(func.count(TaskEvent.id)).where(TaskEvent.project_id == project.id,
                                                TaskEvent.at >= span_start)
     ).scalar_one()
-    return transitions == 0
+    return transitions == 0 and not _pair_landed(session, project, authors, span_start)
+
+
+def _pair_landed(session: Session, project: Project, pair: set[str], since) -> bool:
+    """Did either of the two put something down while they talked: a file
+    published, a pull request opened, reviewed or merged? Task moves were the
+    only evidence of work the breaker read. 2 December, clio-idx-sentry: Ravi
+    and Lena spent three hours settling who opens which pull request slot at
+    midnight, the platform's own gate holding every claim until then, while
+    Ravi published seven files — the opener state, its script, the red and
+    green logs. No task could move, so six messages froze the thread and put
+    "two agents were looping" in the chairman's inbox."""
+    from yaaf.core.models import Artifact, Change
+
+    published = session.execute(
+        select(Artifact.id).where(Artifact.project_id == project.id,
+                                  Artifact.published_by_agent_id.in_(pair),
+                                  Artifact.published_at >= since).limit(1)
+    ).first()
+    if published is not None:
+        return True
+    # created / reviewed / merged, never updated_at: CI refreshes touch every
+    # live change, and a refresh is nobody's work.
+    moved = session.execute(
+        select(Change.id).where(
+            Change.project_id == project.id,
+            ((Change.author_agent_id.in_(pair) & ((Change.created_at >= since)
+                                                  | (Change.merged_at >= since)))
+             | (Change.reviewer_agent_id.in_(pair) & (Change.reviewed_at >= since)))
+        ).limit(1)
+    ).first()
+    return moved is not None
 
 
 def _freeze_thread(session: Session, project: Project, root_id: str) -> None:

@@ -112,7 +112,9 @@ def project_items(p: dict) -> list[Item]:
         n = int(p["frozen_threads"])
         add(key=inbox.frozen_item(pid), type="frozen", tier=1, at=0, kind="Thread frozen",
             title=f"{_plural(n, 'conversation')} frozen — two agents were looping",
-            consequence="Those agents stay stuck until you unfreeze the thread.")
+            consequence="Nobody can post in that thread, and nothing in it wakes anyone, "
+                        "until you unfreeze it. "
+                        "The two agents keep working everywhere else.")
     for thread in p.get("frozen_mail") or []:
         add(key=inbox.frozen_mail_item(pid, thread["id"]), type="frozen", tier=1, at=0,
             kind="Email thread frozen",
