@@ -1659,7 +1659,9 @@ def needs_you(session: Session, project: Project, cons: ConstitutionDoc, *,
         "changes": len(changes_awaiting_chairman(session, project)),
         "signoff": 1 if signoff is not None else 0,
         "bets": bets,
-        "frozen": 1 if frozen else 0,
+        # One per conversation: the Inbox draws a row for each, with its own
+        # button, so the count it is held to counts each.
+        "frozen": frozen,
     }
     return {**counts, "total": sum(counts.values())}
 

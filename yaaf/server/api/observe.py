@@ -92,6 +92,7 @@ from yaaf.server import (
 )
 from yaaf.server import asks as ask_lib
 from yaaf.server.briefing import reading_member
+from yaaf.server.conversations import frozen as frozen_chats
 from yaaf.server.deps import db
 from yaaf.server.dispatcher import (
     MODEL_RUN_KINDS,
@@ -487,6 +488,9 @@ def desk(live: bool = False, only: str | None = None, session: Session = Depends
                 ),
             },
             "frozen_threads": int(frozen_threads),
+            # Each one named — who, where, about what — so the Inbox can put
+            # the thread and its one button on the card.
+            "frozen_chats": frozen_chats(session, project),
             # The email loop breaker's half of the same promise: a thread only
             # the chairman can reopen, named so the Inbox can link to each one.
             "frozen_mail": mail_frozen(session, project.id),

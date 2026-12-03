@@ -355,3 +355,39 @@ def unread_by_agent(session: Session, project: Project, agents: dict[str, Agent]
 
 def project_ceo(agents: dict[str, Agent]) -> str | None:
     return next((a.id for a in agents.values() if a.kind == AgentKind.CEO), None)
+
+
+def frozen(session: Session, project: Project) -> list[dict]:
+    """Threads the pair breaker stopped, one per thread: who was talking,
+    where, about what. The Inbox drew them as one count — "the pair breaker
+    froze 1 thread(s)" — that named no one and no subject, and sent him to the
+    Messages page to find the thread and its button himself. Its email sibling
+    (mail.service.frozen) always named the correspondent and the subject."""
+    roots = list(session.execute(
+        select(Message).join(Channel, Channel.id == Message.channel_id)
+        .where(Channel.project_id == project.id, Message.frozen_at.is_not(None))
+        .order_by(Message.frozen_at)).scalars())
+    if not roots:
+        return []
+    names = {a.id: a.name for a in session.execute(
+        select(Agent).where(Agent.project_id == project.id)).scalars()}
+    out = []
+    for root in roots:
+        thread = list(session.execute(
+            select(Message).where((Message.thread_id == root.id) | (Message.id == root.id))
+            .order_by(Message.created_at)).scalars())
+        channel = session.get(Channel, root.channel_id)
+        team = session.get(Team, channel.team_id) if channel and channel.team_id else None
+        room = ("Leadership" if channel and channel.kind == ChannelKind.LEADERSHIP
+                else team.name if team else "Team")
+        out.append({
+            "id": root.id,
+            "room_id": root.channel_id,
+            "room": room,
+            "people": list(dict.fromkeys(names.get(m.sender_agent_id, "Someone")
+                                         for m in thread if m.sender_agent_id)),
+            "title": _title(root.body),
+            "messages": len(thread),
+            "frozen_at": _aware(root.frozen_at).isoformat(),
+        })
+    return out

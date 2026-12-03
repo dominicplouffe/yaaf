@@ -1343,6 +1343,9 @@ export interface DeskProject {
     last_countable_at: string | null;
   };
   frozen_threads: number;
+  /** Conversations the pair breaker stopped, each named — the chairman's to reopen. */
+  frozen_chats?: { id: string; room_id: string; room: string; people: string[]; title: string;
+                   messages: number; frozen_at: string }[];
   /** Its work runs through email and no mailbox is on. */
   mail_missing?: boolean;
   /** Email threads the loop breaker stopped — each one the chairman's to reopen. */

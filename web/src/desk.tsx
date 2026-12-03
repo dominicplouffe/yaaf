@@ -176,6 +176,26 @@ export function ReopenThread({ projectId, threadId, onDone, primary = false }: {
   );
 }
 
+/** Reopen a conversation the pair breaker froze, where the row is drawn —
+    the same words and weight as the email thread's button beside it. */
+export function UnfreezeThread({ threadId, onDone }: { threadId: string; onDone: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  return (
+    <>
+      <button className="small" disabled={busy}
+              onClick={async () => {
+                setBusy(true); setError(null);
+                try { await post(`/admin/threads/${threadId}/unfreeze`); onDone(); }
+                catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+              }}>
+        {busy ? "Reopening…" : "Reopen the thread"}
+      </button>
+      {error && <span className="error" role="alert">{error}</span>}
+    </>
+  );
+}
+
 /** Accept proposed scope where the decision is drawn. Compact, on a row, it
     accepts every proposed requirement in two presses; in the Inbox's detail
     pane it is a checklist, so one can be left out. Rewording and cutting stay
@@ -356,19 +376,27 @@ export function itemsFor(p: DeskProject, reload: () => void): Item[] {
       to: `${to}/details/tasks?view=list&bet=${encodeURIComponent(bet.id)}`, toLabel: "See the bet",
     });
   }
-  if (p.frozen_threads > 0) {
+  // One row per conversation, named, with its button — the email threads'
+  // shape. It was one count ("froze 1 thread(s)") that named nobody and sent
+  // him to the Messages page to find the thread and the button himself.
+  for (const t of p.frozen_chats ?? []) {
+    const who = t.people.length > 1
+      ? `${t.people.slice(0, -1).join(", ")} and ${t.people[t.people.length - 1]}`
+      : t.people[0] ?? "Two agents";
     items.push({
-      key: `${p.id}-frozen`, type: "frozen", tier: 1, at: 0, yours: true, project: p,
-      kind: "Thread frozen",
-      title: `${p.frozen_threads} conversation${p.frozen_threads === 1 ? " was" : "s were"} frozen — two agents were looping`,
+      key: `${p.id}-frozen-${t.id}`, type: "frozen", tier: 1, at: 0, yours: true, project: p,
+      kind: "Conversation frozen",
+      title: `${who} ${t.people.length === 1 ? "was" : "were"} stopped after ${t.messages} messages in ${t.room}`,
       what: (
         <>
-          The pair breaker froze <b>{p.frozen_threads} thread(s)</b>: two agents were talking in
-          a loop.
+          <b>{who}</b> went back and forth on “{clip(t.title, 120)}” and yaaf stopped the
+          thread as a possible loop. If they were getting somewhere, reopen it.
         </>
       ),
-      consequence: "Nobody can post in that thread, and nothing in it wakes anyone, until you unfreeze it. The two agents keep working everywhere else.",
-      to: `${to}/details/activity/messages`, toLabel: "Review the thread",
+      consequence: "Neither can post in it until you reopen it. They keep working everywhere else.",
+      to: `${to}/details/activity/messages?room=${encodeURIComponent(t.room_id)}&c=${encodeURIComponent(t.id)}`,
+      toLabel: "Read the thread",
+      actions: <UnfreezeThread threadId={t.id} onDone={reload} />,
     });
   }
   // One row per email thread, not one per project: each is a different

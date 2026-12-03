@@ -458,3 +458,39 @@ def test_a_pair_that_publishes_while_it_talks_is_not_frozen(client):
         dispatch_once(session)
     with db_session() as session:
         assert session.get(Message, root["id"]).frozen_at is None
+
+
+def test_a_frozen_conversation_reaches_the_inbox_named_with_its_button(client):
+    """It reached the Inbox as "the pair breaker froze 1 thread(s)": no names,
+    no subject, and a link to the Messages page to hunt for the thread and its
+    button. Each one now says who, where and what, keyed like its email
+    sibling, and counts once in the badge."""
+    from yaaf.cli import desk as cli_desk
+    from yaaf.core import ids
+    from yaaf.core.db import db_session
+    from yaaf.core.models import Message, utcnow
+
+    project = make_project(client, slug="frozen-card")
+    team_room = channel_of(client, project["id"], "team", project["teams"][0]["id"])
+    roots = []
+    with db_session() as session:
+        for subject in ("Lena: push your trio to scratch", "Who opens slot two?"):
+            root = ids.new_id(ids.MESSAGE)
+            roots.append(root)
+            session.add(Message(id=root, project_id=project["id"], channel_id=team_room,
+                                sender_agent_id=agent_by_name(project, "Lead"), body=subject,
+                                frozen_at=utcnow()))
+            session.add(Message(id=ids.new_id(ids.MESSAGE), project_id=project["id"],
+                                channel_id=team_room, thread_id=root, body="Pushed.",
+                                sender_agent_id=agent_by_name(project, "Emp2")))
+
+    desk = client.get("/observe/desk", headers=ADMIN).json()
+    row = next(p for p in desk["projects"] if p["id"] == project["id"])
+    first = row["frozen_chats"][0]
+    assert (first["people"], first["room"], first["title"], first["messages"]) == \
+        (["Lead", "Emp2"], "Alpha", "Lena: push your trio to scratch", 2)
+    assert row["needs_you"]["frozen"] == 2
+
+    built = [i for i in cli_desk.project_items(row) if i.type == "frozen"]
+    assert [i.key for i in built] == [f"{project['id']}-frozen-{r}" for r in roots]
+    assert "Lead and Emp2 in Alpha" in built[0].title

@@ -34,8 +34,10 @@ def verdict_item(project_id: str, requirement_key: str) -> str:
     return f"{project_id}-verdict-{requirement_key}"
 
 
-def frozen_item(project_id: str) -> str:
-    return f"{project_id}-frozen"
+def frozen_item(project_id: str, thread_id: str) -> str:
+    """One row per frozen conversation, like the email threads beside it:
+    each is two different agents on a different subject."""
+    return f"{project_id}-frozen-{thread_id}"
 
 
 def frozen_mail_item(project_id: str, thread_id: str) -> str:

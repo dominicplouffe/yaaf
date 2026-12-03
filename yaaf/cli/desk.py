@@ -108,13 +108,14 @@ def project_items(p: dict) -> list[Item]:
         add(key=bet["id"], type="bet", tier=1, at=0, kind="Bet expired",
             title=f"A bet hit its kill date: “{bet['statement']}”",
             consequence="The CEO pivots. You hold the one extension.")
-    if p.get("frozen_threads"):
-        n = int(p["frozen_threads"])
-        add(key=inbox.frozen_item(pid), type="frozen", tier=1, at=0, kind="Thread frozen",
-            title=f"{_plural(n, 'conversation')} frozen — two agents were looping",
-            consequence="Nobody can post in that thread, and nothing in it wakes anyone, "
-                        "until you unfreeze it. "
-                        "The two agents keep working everywhere else.")
+    for chat in p.get("frozen_chats") or []:
+        who = " and ".join(chat["people"]) or "Two agents"
+        add(key=inbox.frozen_item(pid, chat["id"]), type="frozen", tier=1, at=0,
+            kind="Conversation frozen",
+            title=f"{who} in {chat['room']} — “{chat['title']}” — stopped after "
+                  f"{chat['messages']} messages",
+            consequence="Neither can post in it until you reopen it "
+                        f"(yaaf unfreeze {chat['id']}). They keep working everywhere else.")
     for thread in p.get("frozen_mail") or []:
         add(key=inbox.frozen_mail_item(pid, thread["id"]), type="frozen", tier=1, at=0,
             kind="Email thread frozen",
