@@ -891,6 +891,10 @@ def dashboard(project_id: str, session: Session = Depends(db)) -> dict:
         "name": project.name,
         "status": project.status,
         "status_reason": project.status_reason,
+        # A stopped project whose chairman gave the disk back: asked, and done.
+        # Between the two the runner is waiting for the last run to let go.
+        "workspace_delete_requested_at": project.workspace_delete_requested_at,
+        "workspace_deleted_at": project.workspace_deleted_at,
         "goal": project.goal,
         # The rest of the brief, which Settings edits beside the goal.
         "standing_orders": project.standing_orders or [],

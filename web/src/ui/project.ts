@@ -214,7 +214,12 @@ function cycleVerdict(dash: Dashboard): Verdicts {
 export function deliveryVerdict(dash: Dashboard, plan: PlanView | null): Verdicts {
   if (dash.status === "stopped") {
     return { tone: "critical", label: "Stopped", sub: dash.status_reason ?? "stopped for good",
-      headline: "This project has been stopped.", daysLate: null };
+      headline: dash.workspace_deleted_at
+        ? "This project has been stopped, and its workspace was deleted. Published files and history are still here."
+        : dash.workspace_delete_requested_at
+          ? "This project has been stopped. Its workspace is being deleted."
+          : "This project has been stopped.",
+      daysLate: null };
   }
   if (dash.status === "completed") {
     return { tone: "good", label: "Delivered", sub: "the platform confirmed it",

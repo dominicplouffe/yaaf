@@ -4010,19 +4010,42 @@ def pause_project(
     return {"id": project.id, "status": project.status, "revoked_runs": revoked}
 
 
+class StopIn(LifecycleReason):
+    # Asked at the moment of stopping because that is the one moment the answer
+    # is known: a stopped project never runs again, so its tree is either kept
+    # to read or it is disk nobody gets back.
+    delete_workspace: bool = False
+
+
 @router.post("/projects/{project_id}/stop", dependencies=[authority.STEER])
 def stop_project(
-    project_id: str, body: LifecycleReason, session: Session = Depends(db)
+    project_id: str, body: StopIn, session: Session = Depends(db)
 ) -> dict:
+    """Stop for good, and optionally give the disk back.
+
+    `delete_workspace` only records the request. The runner carries it out
+    (yaaf.runner.reclaim): it owns the tree, and it waits for the runs this
+    call just revoked to let go of it. Published deliverables, traces and
+    evidence live in the artifact store and are not touched; what goes is the
+    working tree, every seat's own checkout, and the chat's scratch folder.
+
+    Stopping an already stopped project is how a workspace left behind by an
+    earlier stop is deleted: the reason on record stays as it was."""
     project = _get_project(session, project_id)
+    again = project.status == ProjectStatus.STOPPED
     project.status = ProjectStatus.STOPPED
-    project.status_reason = body.reason or "stopped by chairman"
+    if not again or body.reason:
+        project.status_reason = body.reason or "stopped by chairman"
     revoked = _revoke_running(session, project.id)
     voided = _void_pending_approvals(session, project.id, "the project was stopped")
+    if body.delete_workspace and project.workspace_delete_requested_at is None:
+        project.workspace_delete_requested_at = utcnow()
     _audit(session, project.id, "project.stop", "project", project.id,
-           {"revoked_runs": revoked, "voided_approvals": voided})
+           {"revoked_runs": revoked, "voided_approvals": voided,
+            "delete_workspace": body.delete_workspace})
     return {"id": project.id, "status": project.status, "revoked_runs": revoked,
-            "voided_approvals": voided}
+            "voided_approvals": voided,
+            "workspace_delete_requested": project.workspace_delete_requested_at is not None}
 
 
 #: How long after it completes a delivery can be reopened, whoever completed it.

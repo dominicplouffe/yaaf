@@ -38,11 +38,14 @@ function LifecycleConfirm({
 }: {
   action: "pause" | "stop";
   projectName: string;
-  onConfirm: (reason: string) => Promise<void>;
+  onConfirm: (reason: string, deleteWorkspace: boolean) => Promise<void>;
   onCancel: () => void;
 }) {
   const [reason, setReason] = useState("");
   const [typed, setTyped] = useState("");
+  // Asked every time and never pre-ticked: it is the one part of stopping
+  // that removes something.
+  const [deleteWorkspace, setDeleteWorkspace] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const armed = action === "pause" || typed.trim() === projectName;
@@ -53,7 +56,7 @@ function LifecycleConfirm({
       <p className="help" style={{ margin: "4px 0 8px" }}>
         {action === "pause"
           ? "Your team finishes what it's doing and starts nothing new until you resume. Nothing is lost, and you can resume any time."
-          : "Your team stops working right away, and this project can't be restarted. Your results, files and history stay here to read."}
+          : "Your team stops working right away, and this project can't be restarted. Your results, published files and history stay here to read."}
       </p>
       <input
         autoFocus
@@ -71,6 +74,23 @@ function LifecycleConfirm({
           onChange={(e) => setTyped(e.target.value)}
         />
       )}
+      {action === "stop" && (
+        <label style={{ display: "flex", gap: 8, alignItems: "flex-start", marginTop: 12 }}>
+          <input
+            type="checkbox"
+            style={{ width: "auto", marginTop: 3 }}
+            checked={deleteWorkspace}
+            onChange={(e) => setDeleteWorkspace(e.target.checked)}
+          />
+          <span>
+            Also delete its workspace to free disk space
+            <span className="help" style={{ display: "block" }}>
+              Removes the team's working files and code checkouts from this server, right away.
+              Anything not published as a deliverable or pushed to GitHub is gone for good.
+            </span>
+          </span>
+        </label>
+      )}
       {error && <div className="error">{error}</div>}
       <div className="actions">
         <button
@@ -80,14 +100,14 @@ function LifecycleConfirm({
             setBusy(true);
             setError(null);
             try {
-              await onConfirm(reason.trim());
+              await onConfirm(reason.trim(), action === "stop" && deleteWorkspace);
             } catch (e) {
               setError((e as Error).message);
               setBusy(false);
             }
           }}
         >
-          {action === "pause" ? "Pause team" : "Stop project"}
+          {action === "pause" ? "Pause team" : deleteWorkspace ? "Stop project and delete workspace" : "Stop project"}
         </button>
         <button onClick={onCancel}>{action === "pause" ? "Cancel" : "Keep working"}</button>
       </div>
@@ -191,8 +211,9 @@ export default function ProjectPage() {
           action={confirming}
           projectName={dash.name}
           onCancel={() => setConfirming(null)}
-          onConfirm={async (reason) => {
-            await post(`/admin/projects/${projectId}/${confirming}`, { reason });
+          onConfirm={async (reason, deleteWorkspace) => {
+            await post(`/admin/projects/${projectId}/${confirming}`,
+              confirming === "stop" ? { reason, delete_workspace: deleteWorkspace } : { reason });
             setConfirming(null);
             ctx.reload();
           }}

@@ -834,6 +834,12 @@ class Project(Base):
     # Domains/accounts the project controls; evidence from these can never be external.
     controlled_domains: Mapped[list] = mapped_column(JSONVariant, default=list)
     github_repo: Mapped[str | None] = mapped_column(String(255))
+    # The chairman's answer, given as he stopped the project, to "delete what
+    # it left on disk?" — and when the runner did. Two marks because the API
+    # can only ask: the workspaces are mounted read-only into it, and a run
+    # still dying in the tree must finish first (yaaf.runner.reclaim).
+    workspace_delete_requested_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    workspace_deleted_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     # The project's job runs through email: it waits for mail, answers it, sends
     # its work out by it. Design, not wiring — it travels with a setup file and
     # a clone, while the mailbox itself (address, servers, password) never does.
