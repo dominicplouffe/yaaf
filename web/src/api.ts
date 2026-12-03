@@ -431,6 +431,10 @@ export interface Dashboard {
   name: string;
   status: string;
   status_reason: string | null;
+  /** A stopped project whose workspace the chairman asked to delete, and
+      when the runner finished doing it. */
+  workspace_delete_requested_at?: string | null;
+  workspace_deleted_at?: string | null;
   goal: string;
   /** The rest of the brief every agent reads under the goal: the chairman's
       current orders, and the ones he took back. */

@@ -568,7 +568,9 @@ function ProjectDecisions({ projectId, desk, rows, vitals, compact }: {
 /** Pause, Settings and Stop: rare and consequential, so one press away rather
     than beside the button you use every day. Start is not here: on a project
     that is not running it is the one thing to do, so it stays in view. */
-function MoreMenu({ ctx, onPause, onStop }: { ctx: ProjectCtx; onPause: () => void; onStop: () => void }) {
+function MoreMenu({ ctx, onPause, onStop, onDeleteWorkspace }: {
+  ctx: ProjectCtx; onPause: () => void; onStop: () => void; onDeleteWorkspace: () => void;
+}) {
   const { dash, projectId } = ctx;
   if (dash.can_steer === false) return null;
   const base = `/projects/${projectId}`;
@@ -579,6 +581,9 @@ function MoreMenu({ ctx, onPause, onStop }: { ctx: ProjectCtx; onPause: () => vo
         {dash.status === "running" && <button role="menuitem" onClick={onPause}><Icon name="pause" size={14} /> Pause team</button>}
         <Link role="menuitem" to={`${base}/settings`}><Icon name="gear" size={14} /> Settings</Link>
         {dash.status !== "stopped" && <button role="menuitem" className="danger" onClick={onStop}><Icon name="stop" size={14} /> Stop project</button>}
+        {dash.status === "stopped" && !dash.workspace_delete_requested_at && (
+          <button role="menuitem" className="danger" onClick={onDeleteWorkspace}><Icon name="trash" size={14} /> Delete workspace</button>
+        )}
       </div>
     </details>
   );
@@ -906,11 +911,12 @@ const FIX_AT: Record<string, [string, string]> = {
 };
 
 export default function Overview({
-  ctx, onPause, onStop, goalLead,
+  ctx, onPause, onStop, onDeleteWorkspace, goalLead,
 }: {
   ctx: ProjectCtx;
   onPause: () => void;
   onStop: () => void;
+  onDeleteWorkspace: () => void;
   goalLead: string;
 }) {
   const { projectId, dash } = ctx;
@@ -1099,7 +1105,7 @@ export default function Overview({
                 button, and two of them means neither stands out. */}
             <Link to={`${base}/chat`} className="btnlink">
               <Icon name="message" size={15} />Message {ceo}</Link>
-            <MoreMenu ctx={ctx} onPause={onPause} onStop={onStop} />
+            <MoreMenu ctx={ctx} onPause={onPause} onStop={onStop} onDeleteWorkspace={onDeleteWorkspace} />
             {startError && <div className="error ov-start-error" role="alert">{startError}</div>}
           </div>
         </div>

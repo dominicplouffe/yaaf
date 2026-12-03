@@ -16,6 +16,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import sys
 from datetime import datetime
 from pathlib import Path
 
@@ -1759,11 +1760,28 @@ def pause(project: str, reason: str = typer.Option("", "--reason")) -> None:
 
 
 @app.command()
-def stop(project: str, reason: str = typer.Option("", "--reason")) -> None:
-    """Stop a project for good. A stopped project cannot be started again."""
+def stop(
+    project: str,
+    reason: str = typer.Option("", "--reason"),
+    delete_workspace: bool | None = typer.Option(
+        None, "--delete-workspace/--keep-workspace",
+        help="Delete the project's working files and checkouts to free the disk. "
+             "Published deliverables and history are kept. Asked if you say neither."),
+) -> None:
+    """Stop a project for good. A stopped project cannot be started again.
+
+    Run it again on a stopped project with --delete-workspace to free the disk
+    of one that was stopped earlier."""
+    if delete_workspace is None:
+        # Asked only of a person at a terminal: a script that said nothing gets
+        # the answer that destroys nothing.
+        delete_workspace = sys.stdin.isatty() and typer.confirm(
+            "Also delete its workspace to free disk space? Unpublished working "
+            "files and unpushed code go with it; published deliverables stay",
+            default=False)
     with _client() as client:
         _show(client.post(f"/admin/projects/{_resolve_project(client, project)}/stop",
-                          json={"reason": reason}))
+                          json={"reason": reason, "delete_workspace": delete_workspace}))
 
 
 # ── observation ─────────────────────────────────────────────────────────────────

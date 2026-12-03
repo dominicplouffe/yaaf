@@ -537,6 +537,9 @@ LIFECYCLE_VERBS = ("start", "pause", "stop", "complete", "reopen", "pause_agent"
         "finished stops costing wake-ups, keeps its channel and history, and comes "
         "back whole. pause_agent is the different thing — an intervention on one "
         "person, which recall deliberately will not undo. "
+        "stop is for good; with `delete_workspace` it also frees the project's disk "
+        "(working files, checkouts) and keeps published deliverables and history — "
+        "ask the person before setting it. "
         "Everything but briefing_seen needs a confirmation."
     ),
     input_schema=_schema(["verb"],
@@ -546,6 +549,10 @@ LIFECYCLE_VERBS = ("start", "pause", "stop", "complete", "reopen", "pause_agent"
                                "description": "Team id, for stand_down and recall"},
                          message={"type": "string", "description": "unfreeze_thread: message id"},
                          daily_at={"type": "string", "description": "set_schedule: HH:MM, or empty"},
+                         delete_workspace={
+                             "type": "boolean",
+                             "description": "stop: also delete the project's workspace from "
+                                            "disk. Cannot be undone"},
                          reason=REASON_ARG),
 )
 def lifecycle(principal: Principal, session: Session, arguments: dict) -> dict:
@@ -554,12 +561,14 @@ def lifecycle(principal: Principal, session: Session, arguments: dict) -> dict:
     if verb not in LIFECYCLE_VERBS:
         raise ToolRefusal(f"unknown verb {verb!r}")
     reason = str(arguments.get("reason") or "")
+    delete_workspace = arguments.get("delete_workspace") is True
 
     if verb != "briefing_seen":
         preview = confirm.gate(session, principal, "lifecycle", arguments, {
             "verb": verb, "project": project.slug, "status_now": project.status,
             "agent": arguments.get("agent"), "team": arguments.get("team"),
-            "reason": reason})
+            "reason": reason,
+            **({"delete_workspace": delete_workspace} if verb == "stop" else {})})
         if preview:
             return preview
 
@@ -570,7 +579,8 @@ def lifecycle(principal: Principal, session: Session, arguments: dict) -> dict:
                         body=admin.LifecycleReason(reason=reason), session=session)
     elif verb == "stop":
         outcome = _call(principal, admin.stop_project, project_id=project.id,
-                        body=admin.LifecycleReason(reason=reason), session=session)
+                        body=admin.StopIn(reason=reason, delete_workspace=delete_workspace),
+                        session=session)
     elif verb == "complete":
         outcome = _call(principal, admin.complete_project, project_id=project.id,
                         session=session)
